@@ -7,6 +7,7 @@ import 'package:ridedeck/ui/dashboard_screen.dart';
 void main() {
   ridingViewTests();
   dialogTests();
+  selectAllTest();
   for (final size in const [
     Size(411, 891),
     Size(891, 411),
@@ -115,5 +116,27 @@ void dialogTests() {
       expect(r.bottom <= 411 - 200, isTrue, reason: '$f at $r');
       expect(r.top >= 0, isTrue);
     }
+  });
+}
+
+void selectAllTest() {
+  testWidgets('prefilled prompt text is selected so typing replaces it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PromptDialog(
+            title: 'Where to?',
+            hint: 'Place',
+            initial: 'Old place',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final ctl = tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect(ctl.selection.start, 0);
+    expect(ctl.selection.end, 'Old place'.length);
   });
 }

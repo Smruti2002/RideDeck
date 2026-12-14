@@ -403,9 +403,13 @@ class PromptDialog extends StatefulWidget {
 }
 
 class _PromptDialogState extends State<PromptDialog> {
-  late final TextEditingController _ctl = TextEditingController(
-    text: widget.initial,
-  );
+  // Prefilled text starts fully selected, so typing replaces it.
+  late final TextEditingController _ctl =
+      TextEditingController(text: widget.initial)
+        ..selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.initial.length,
+        );
 
   @override
   void dispose() {
