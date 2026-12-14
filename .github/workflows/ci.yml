@@ -7,9 +7,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+      # This repo uses the SHA-256 git object format, which actions/checkout
+      # can't fetch yet, so clone with plain git instead.
+      - name: Check out
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          TOKEN: ${{ github.token }}
+        run: git clone --depth=1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -21,9 +25,13 @@ jobs:
   android-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+      # This repo uses the SHA-256 git object format, which actions/checkout
+      # can't fetch yet, so clone with plain git instead.
+      - name: Check out
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          TOKEN: ${{ github.token }}
+        run: git clone --depth=1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
