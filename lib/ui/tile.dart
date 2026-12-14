@@ -29,7 +29,9 @@ class Tile extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Center(child: child),
+            child: Center(
+              child: FittedBox(fit: BoxFit.scaleDown, child: child),
+            ),
           ),
         ),
       ),

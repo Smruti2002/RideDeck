@@ -21,19 +21,38 @@ class DashboardScreen extends StatelessWidget {
               children: [
                 if (s.heat != HeatLevel.normal) _HeatBanner(s.heat),
                 if (s.gps != GpsStatus.ok && s.gps != GpsStatus.starting)
-                  _GpsBanner(s.gps),
+                  _GpsBanner(s.gps, onTap: s.fixGps),
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, c) {
+                      // Fit every tile on screen with no scrolling:
+                      // landscape 5 x 2, portrait 2 x 5.
                       final wide = c.maxWidth > c.maxHeight;
+                      final cols = wide ? 5 : 2;
+                      final tiles = _tiles(context, s);
+                      final rows = (tiles.length / cols).ceil();
                       return Padding(
                         padding: const EdgeInsets.all(8),
-                        child: GridView.count(
-                          crossAxisCount: wide ? 4 : 2,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: wide ? 1.5 : 1.25,
-                          children: _tiles(context, s),
+                        child: Column(
+                          children: [
+                            for (var r = 0; r < rows; r++) ...[
+                              if (r > 0) const SizedBox(height: 8),
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    for (var k = 0; k < cols; k++) ...[
+                                      if (k > 0) const SizedBox(width: 8),
+                                      Expanded(
+                                        child: r * cols + k < tiles.length
+                                            ? tiles[r * cols + k]
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       );
                     },
@@ -210,6 +229,7 @@ class DashboardScreen extends StatelessWidget {
       context,
       'Home phone number',
       '+91…',
+      initial: s.homeNumber,
       type: TextInputType.phone,
     );
     if (n != null) await s.setHomeNumber(n);
@@ -345,20 +365,32 @@ class _HeatBanner extends StatelessWidget {
 }
 
 class _GpsBanner extends StatelessWidget {
-  const _GpsBanner(this.status);
+  const _GpsBanner(this.status, {required this.onTap});
   final GpsStatus status;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    color: Colors.blueGrey,
-    padding: const EdgeInsets.all(10),
-    child: Text(
-      status == GpsStatus.noPermission
-          ? 'Location permission needed for speed'
-          : 'Turn on GPS / location',
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontSize: 18, color: Colors.white),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final text = switch (status) {
+      GpsStatus.noPermission =>
+        'Location permission needed for speed. Tap to allow',
+      GpsStatus.deniedForever => 'Location blocked. Tap to open app settings',
+      _ => 'Location is off. Tap to open location settings',
+    };
+    return Material(
+      color: Colors.blueGrey,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:battery_plus/battery_plus.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -11,9 +11,9 @@ import '../core/trip_meter.dart';
 import '../services/navigation_launcher.dart';
 import '../services/platform_bridge.dart';
 
-enum GpsStatus { starting, ok, noPermission, serviceOff }
+enum GpsStatus { starting, ok, noPermission, deniedForever, serviceOff }
 
-class DashboardState extends ChangeNotifier {
+class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   DashboardState({PlatformBridge? bridge, Battery? battery})
     : bridge = bridge ?? PlatformBridge(),
       _battery = battery ?? Battery();
@@ -47,6 +47,7 @@ class DashboardState extends ChangeNotifier {
   double? _lastBrightness;
 
   Future<void> start() async {
+    WidgetsBinding.instance.addObserver(this);
     _prefs = await SharedPreferences.getInstance();
     travelMode = TravelMode.values[_prefs!.getInt('travelMode') ?? 0];
     nightMode = _prefs!.getBool('night') ?? false;
@@ -106,17 +107,46 @@ class DashboardState extends ChangeNotifier {
   }
 
   Future<void> _startGps() async {
+    await _startGpsInner();
+    notifyListeners();
+  }
+
+  /// Called when the rider taps the GPS banner.
+  Future<void> fixGps() async {
+    switch (gps) {
+      case GpsStatus.deniedForever:
+        await Geolocator.openAppSettings();
+      case GpsStatus.serviceOff:
+        await Geolocator.openLocationSettings();
+      default:
+        await _startGps(); // asks for permission again
+    }
+  }
+
+  /// Back from system settings or a permission dialog: retry if GPS isn't running.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && gps != GpsStatus.ok) {
+      _startGps();
+    }
+  }
+
+  Future<void> _startGpsInner() async {
     await _posSub?.cancel();
     if (!await Geolocator.isLocationServiceEnabled()) {
       gps = GpsStatus.serviceOff;
+      notifyListeners();
       return;
     }
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
     }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
+    if (perm == LocationPermission.deniedForever) {
+      gps = GpsStatus.deniedForever;
+      return;
+    }
+    if (perm == LocationPermission.denied) {
       gps = GpsStatus.noPermission;
       return;
     }
@@ -181,6 +211,7 @@ class DashboardState extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _posSub?.cancel();
     _clock?.cancel();
     _slow?.cancel();
