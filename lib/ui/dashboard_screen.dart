@@ -5,6 +5,7 @@ import '../core/heat_watchdog.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
 import 'rain_lock.dart';
+import 'riding_view.dart';
 import 'tile.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -23,40 +24,42 @@ class DashboardScreen extends StatelessWidget {
                 if (s.gps != GpsStatus.ok && s.gps != GpsStatus.starting)
                   _GpsBanner(s.gps, onTap: s.fixGps),
                 Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, c) {
-                      // Fit every tile on screen with no scrolling:
-                      // landscape 5 x 2, portrait 2 x 5.
-                      final wide = c.maxWidth > c.maxHeight;
-                      final cols = wide ? 5 : 2;
-                      final tiles = _tiles(context, s);
-                      final rows = (tiles.length / cols).ceil();
-                      return Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          children: [
-                            for (var r = 0; r < rows; r++) ...[
-                              if (r > 0) const SizedBox(height: 8),
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    for (var k = 0; k < cols; k++) ...[
-                                      if (k > 0) const SizedBox(width: 8),
-                                      Expanded(
-                                        child: r * cols + k < tiles.length
-                                            ? tiles[r * cols + k]
-                                            : const SizedBox.shrink(),
+                  child: s.ridingView
+                      ? RidingView(s)
+                      : LayoutBuilder(
+                          builder: (context, c) {
+                            // Fit every tile on screen with no scrolling:
+                            // landscape 5 x 2, portrait 2 x 5.
+                            final wide = c.maxWidth > c.maxHeight;
+                            final cols = wide ? 5 : 2;
+                            final tiles = _tiles(context, s);
+                            final rows = (tiles.length / cols).ceil();
+                            return Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Column(
+                                children: [
+                                  for (var r = 0; r < rows; r++) ...[
+                                    if (r > 0) const SizedBox(height: 8),
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          for (var k = 0; k < cols; k++) ...[
+                                            if (k > 0) const SizedBox(width: 8),
+                                            Expanded(
+                                              child: r * cols + k < tiles.length
+                                                  ? tiles[r * cols + k]
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                          ],
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
-                            ],
-                          ],
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
                 ),
               ],
             ),
@@ -72,8 +75,8 @@ class DashboardScreen extends StatelessWidget {
     final two = s.travelMode == TravelMode.twoWheeler;
     return [
       Tile(
-        semanticLabel: 'Speed',
-        onTap: s.resetTrip,
+        semanticLabel: 'Speed. Tap for riding view',
+        onTap: s.enterRidingView,
         child: BigLabel(
           s.speedKmh.round().toString(),
           caption: 'km/h',
@@ -91,7 +94,7 @@ class DashboardScreen extends StatelessWidget {
       Tile(
         semanticLabel: 'Clock',
         child: BigLabel(
-          _hhmm(s.now),
+          hhmm(s.now),
           caption: 'max ${s.trip.maxSpeedKmh.round()} km/h',
         ),
       ),
@@ -107,7 +110,7 @@ class DashboardScreen extends StatelessWidget {
       ),
       Tile(
         semanticLabel: 'Navigate',
-        onTap: () => _askDestination(context, s),
+        onTap: () => askDestination(context, s),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -124,7 +127,7 @@ class DashboardScreen extends StatelessWidget {
       Tile(
         semanticLabel: 'Call home',
         onTap: () => s.homeNumber.isEmpty
-            ? _askHome(context, s)
+            ? askHome(context, s)
             : NavigationLauncher.call(s.homeNumber),
         child: const BigLabel('Call home', size: 30),
       ),
@@ -158,7 +161,7 @@ class DashboardScreen extends StatelessWidget {
       ),
       Tile(
         semanticLabel: 'Settings',
-        onTap: () => _settings(context),
+        onTap: () => showSettings(context),
         child: const Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -173,10 +176,10 @@ class DashboardScreen extends StatelessWidget {
     ];
   }
 
-  static String _hhmm(DateTime t) =>
+  static String hhmm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-  Future<String?> _prompt(
+  static Future<String?> prompt(
     BuildContext context,
     String title,
     String hint, {
@@ -208,8 +211,11 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _askDestination(BuildContext context, DashboardState s) async {
-    final d = await _prompt(
+  static Future<void> askDestination(
+    BuildContext context,
+    DashboardState s,
+  ) async {
+    final d = await prompt(
       context,
       'Where to?',
       'Place or address',
@@ -224,8 +230,8 @@ class DashboardScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _askHome(BuildContext context, DashboardState s) async {
-    final n = await _prompt(
+  static Future<void> askHome(BuildContext context, DashboardState s) async {
+    final n = await prompt(
       context,
       'Home phone number',
       '+91…',
@@ -235,7 +241,7 @@ class DashboardScreen extends StatelessWidget {
     if (n != null) await s.setHomeNumber(n);
   }
 
-  void _settings(BuildContext context) {
+  static void showSettings(BuildContext context) {
     showModalBottomSheet(
       context: context,
       builder: (_) => Consumer<DashboardState>(
@@ -258,7 +264,7 @@ class DashboardScreen extends StatelessWidget {
               ListTile(
                 title: const Text('Home phone number'),
                 subtitle: Text(s.homeNumber.isEmpty ? 'Not set' : s.homeNumber),
-                onTap: () => _askHome(context, s),
+                onTap: () => askHome(context, s),
               ),
             ],
           ),

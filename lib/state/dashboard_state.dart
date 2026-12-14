@@ -37,6 +37,13 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   TravelMode travelMode = TravelMode.twoWheeler;
   bool nightMode = false;
   bool rainLock = false;
+
+  /// Minimal riding view (gauge + essentials). Entered when moving or by
+  /// tapping the speed tile; "More" returns to the tiles and stays there
+  /// until the bike has been still for a minute.
+  bool ridingView = false;
+  bool _suppressAuto = false;
+  DateTime? _stillSince;
   String homeNumber = '';
   String lastDestination = '';
 
@@ -171,10 +178,37 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
     final ms = p.speed < 0 ? 0.0 : p.speed;
     speedKmh = ms * 3.6;
     trip.addFix(p.latitude, p.longitude, ms, p.accuracy);
+    _updateRidingView();
     notifyListeners();
   }
 
+  void _updateRidingView() {
+    if (speedKmh > 5) {
+      _stillSince = null;
+      if (!ridingView && !_suppressAuto) ridingView = true;
+    } else if (speedKmh < 1) {
+      _stillSince ??= DateTime.now();
+      if (DateTime.now().difference(_stillSince!) >
+          const Duration(minutes: 1)) {
+        ridingView = false;
+        _suppressAuto = false;
+      }
+    }
+  }
+
   // --- actions ---
+  void enterRidingView() {
+    ridingView = true;
+    _suppressAuto = false;
+    notifyListeners();
+  }
+
+  void exitRidingView() {
+    ridingView = false;
+    _suppressAuto = true;
+    notifyListeners();
+  }
+
   void resetTrip() {
     trip.reset();
     notifyListeners();
