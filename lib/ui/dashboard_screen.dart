@@ -1,0 +1,364 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/heat_watchdog.dart';
+import '../services/navigation_launcher.dart';
+import '../state/dashboard_state.dart';
+import 'rain_lock.dart';
+import 'tile.dart';
+
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<DashboardState>();
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                if (s.heat != HeatLevel.normal) _HeatBanner(s.heat),
+                if (s.gps != GpsStatus.ok && s.gps != GpsStatus.starting)
+                  _GpsBanner(s.gps),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, c) {
+                      final wide = c.maxWidth > c.maxHeight;
+                      return Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: GridView.count(
+                          crossAxisCount: wide ? 4 : 2,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: wide ? 1.5 : 1.25,
+                          children: _tiles(context, s),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (s.rainLock)
+              RainLockOverlay(onUnlock: () => s.setRainLock(false)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _tiles(BuildContext context, DashboardState s) {
+    final two = s.travelMode == TravelMode.twoWheeler;
+    return [
+      Tile(
+        semanticLabel: 'Speed',
+        onTap: s.resetTrip,
+        child: BigLabel(
+          s.speedKmh.round().toString(),
+          caption: 'km/h',
+          size: 88,
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Trip',
+        onTap: s.resetTrip,
+        child: BigLabel(
+          s.trip.distanceKm.toStringAsFixed(1),
+          caption: 'km trip · tap to reset',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Clock',
+        child: BigLabel(
+          _hhmm(s.now),
+          caption: 'max ${s.trip.maxSpeedKmh.round()} km/h',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Battery',
+        color: s.batteryPercent <= 15 && !s.charging
+            ? Colors.red.shade200
+            : null,
+        child: BigLabel(
+          '${s.batteryPercent}%',
+          caption: s.charging ? 'charging' : 'battery',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Navigate',
+        onTap: () => _askDestination(context, s),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(two ? Icons.two_wheeler : Icons.directions_car, size: 48),
+            const Text(
+              'Navigate',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+            Text(two ? 'two-wheeler' : 'car'),
+          ],
+        ),
+      ),
+      _MusicTile(s),
+      Tile(
+        semanticLabel: 'Call home',
+        onTap: () => s.homeNumber.isEmpty
+            ? _askHome(context, s)
+            : NavigationLauncher.call(s.homeNumber),
+        child: const BigLabel('Call home', size: 30),
+      ),
+      Tile(
+        semanticLabel: 'Nearest fuel',
+        onTap: NavigationLauncher.nearestFuel,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.local_gas_station, size: 48),
+            Text(
+              'Fuel',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Rain lock',
+        onTap: () => s.setRainLock(true),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.water_drop, size: 48),
+            Text(
+              'Rain lock',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Settings',
+        onTap: () => _settings(context),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.settings, size: 48),
+            Text(
+              'Settings',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  static String _hhmm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  Future<String?> _prompt(
+    BuildContext context,
+    String title,
+    String hint, {
+    String initial = '',
+    TextInputType? type,
+  }) {
+    final ctl = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          keyboardType: type,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, ctl.text),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _askDestination(BuildContext context, DashboardState s) async {
+    final d = await _prompt(
+      context,
+      'Where to?',
+      'Place or address',
+      initial: s.lastDestination,
+    );
+    if (d == null || d.trim().isEmpty) return;
+    final ok = await s.navigateTo(d.trim());
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
+      );
+    }
+  }
+
+  Future<void> _askHome(BuildContext context, DashboardState s) async {
+    final n = await _prompt(
+      context,
+      'Home phone number',
+      '+91…',
+      type: TextInputType.phone,
+    );
+    if (n != null) await s.setHomeNumber(n);
+  }
+
+  void _settings(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => Consumer<DashboardState>(
+        builder: (context, s, _) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: const Text('Night theme'),
+                value: s.nightMode,
+                onChanged: (_) => s.toggleNight(),
+              ),
+              SwitchListTile(
+                title: const Text('Car mode'),
+                subtitle: const Text('Navigation uses driving routes'),
+                value: s.travelMode == TravelMode.car,
+                onChanged: (v) =>
+                    s.setTravelMode(v ? TravelMode.car : TravelMode.twoWheeler),
+              ),
+              ListTile(
+                title: const Text('Home phone number'),
+                subtitle: Text(s.homeNumber.isEmpty ? 'Not set' : s.homeNumber),
+                onTap: () => _askHome(context, s),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MusicTile extends StatelessWidget {
+  const _MusicTile(this.s);
+  final DashboardState s;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!s.mediaAccess) {
+      return Tile(
+        semanticLabel: 'Enable music controls',
+        onTap: s.bridge.openMediaAccessSettings,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.music_note, size: 48),
+            Text(
+              'Enable music',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+            Text('tap, then allow RideDeck'),
+          ],
+        ),
+      );
+    }
+    final m = s.media;
+    return Tile(
+      semanticLabel: 'Music',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            m?.title ?? 'Nothing playing',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          if (m?.artist != null)
+            Text(m!.artist!, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                iconSize: 44,
+                icon: const Icon(Icons.skip_previous),
+                onPressed: () => s.bridge.mediaCommand('previous'),
+              ),
+              IconButton(
+                iconSize: 52,
+                icon: Icon(
+                  m?.playing == true ? Icons.pause_circle : Icons.play_circle,
+                ),
+                onPressed: () => s.bridge.mediaCommand('playPause'),
+              ),
+              IconButton(
+                iconSize: 44,
+                icon: const Icon(Icons.skip_next),
+                onPressed: () => s.bridge.mediaCommand('next'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeatBanner extends StatelessWidget {
+  const _HeatBanner(this.level);
+  final HeatLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, text) = switch (level) {
+      HeatLevel.warm => (Colors.amber, 'Phone warm: dimmed, GPS slowed'),
+      HeatLevel.hot => (
+        Colors.deepOrange,
+        'PHONE HOT: unplug charger, shade phone',
+      ),
+      _ => (Colors.red, 'CRITICAL HEAT: stop and let it cool'),
+    };
+    return Container(
+      width: double.infinity,
+      color: color,
+      padding: const EdgeInsets.all(12),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          color: Colors.black,
+        ),
+      ),
+    );
+  }
+}
+
+class _GpsBanner extends StatelessWidget {
+  const _GpsBanner(this.status);
+  final GpsStatus status;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: Colors.blueGrey,
+    padding: const EdgeInsets.all(10),
+    child: Text(
+      status == GpsStatus.noPermission
+          ? 'Location permission needed for speed'
+          : 'Turn on GPS / location',
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 18, color: Colors.white),
+    ),
+  );
+}

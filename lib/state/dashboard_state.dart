@@ -1,0 +1,191 @@
+import 'dart:async';
+
+import 'package:battery_plus/battery_plus.dart';
+import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../core/heat_watchdog.dart';
+import '../core/trip_meter.dart';
+import '../services/navigation_launcher.dart';
+import '../services/platform_bridge.dart';
+
+enum GpsStatus { starting, ok, noPermission, serviceOff }
+
+class DashboardState extends ChangeNotifier {
+  DashboardState({PlatformBridge? bridge, Battery? battery})
+    : bridge = bridge ?? PlatformBridge(),
+      _battery = battery ?? Battery();
+
+  final PlatformBridge bridge;
+  final Battery _battery;
+  final TripMeter trip = TripMeter();
+  final HeatWatchdog _heat = HeatWatchdog();
+
+  // Live values
+  double speedKmh = 0;
+  GpsStatus gps = GpsStatus.starting;
+  DateTime now = DateTime.now();
+  int batteryPercent = 100;
+  bool charging = false;
+  HeatLevel heat = HeatLevel.normal;
+  MediaInfo? media;
+  bool mediaAccess = false;
+
+  // Settings (persisted)
+  TravelMode travelMode = TravelMode.twoWheeler;
+  bool nightMode = false;
+  bool rainLock = false;
+  String homeNumber = '';
+  String lastDestination = '';
+
+  SharedPreferences? _prefs;
+  StreamSubscription<Position>? _posSub;
+  Timer? _clock, _slow;
+  bool _slowGps = false;
+  double? _lastBrightness;
+
+  Future<void> start() async {
+    _prefs = await SharedPreferences.getInstance();
+    travelMode = TravelMode.values[_prefs!.getInt('travelMode') ?? 0];
+    nightMode = _prefs!.getBool('night') ?? false;
+    homeNumber = _prefs!.getString('home') ?? '';
+    lastDestination = _prefs!.getString('dest') ?? '';
+    await WakelockPlus.enable();
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      now = DateTime.now();
+      notifyListeners();
+    });
+    _slow = Timer.periodic(const Duration(seconds: 5), (_) => _pollSlow());
+    await _pollSlow();
+    await _startGps();
+    notifyListeners();
+  }
+
+  Future<void> _pollSlow() async {
+    try {
+      batteryPercent = await _battery.batteryLevel;
+      charging = (await _battery.batteryState) == BatteryState.charging;
+    } catch (_) {}
+    final level = _heat.update(
+      thermalStatus: await bridge.thermalStatus(),
+      batteryTempC: await bridge.batteryTempC(),
+    );
+    if (level != heat) await _applyHeat(level);
+    mediaAccess = await bridge.hasMediaAccess();
+    media = mediaAccess ? await bridge.mediaInfo() : null;
+    notifyListeners();
+  }
+
+  Future<void> _applyHeat(HeatLevel level) async {
+    final rising = level.index > heat.index;
+    heat = level;
+    final brightness = switch (level) {
+      HeatLevel.normal => -1.0,
+      HeatLevel.warm || HeatLevel.hot => 0.4,
+      HeatLevel.critical => 0.05,
+    };
+    if (brightness != _lastBrightness) {
+      _lastBrightness = brightness;
+      await bridge.setBrightness(brightness);
+    }
+    // Warm and above: GPS updates less often.
+    final slow = level != HeatLevel.normal;
+    if (slow != _slowGps) {
+      _slowGps = slow;
+      await _startGps();
+    }
+    if (rising && level.index >= HeatLevel.hot.index) {
+      await bridge.speak(
+        level == HeatLevel.critical
+            ? 'Phone critically hot. Stop riding and let it cool.'
+            : 'Phone is hot. Unplug the charger and shade the phone.',
+      );
+    }
+  }
+
+  Future<void> _startGps() async {
+    await _posSub?.cancel();
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      gps = GpsStatus.serviceOff;
+      return;
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      gps = GpsStatus.noPermission;
+      return;
+    }
+    gps = GpsStatus.ok;
+    _posSub =
+        Geolocator.getPositionStream(
+          locationSettings: AndroidSettings(
+            accuracy: LocationAccuracy.best,
+            distanceFilter: 0,
+            intervalDuration: Duration(seconds: _slowGps ? 3 : 1),
+          ),
+        ).listen(
+          _onPosition,
+          onError: (_) {
+            gps = GpsStatus.serviceOff;
+            notifyListeners();
+          },
+        );
+  }
+
+  void _onPosition(Position p) {
+    final ms = p.speed < 0 ? 0.0 : p.speed;
+    speedKmh = ms * 3.6;
+    trip.addFix(p.latitude, p.longitude, ms, p.accuracy);
+    notifyListeners();
+  }
+
+  // --- actions ---
+  void resetTrip() {
+    trip.reset();
+    notifyListeners();
+  }
+
+  Future<void> setTravelMode(TravelMode m) async {
+    travelMode = m;
+    await _prefs?.setInt('travelMode', m.index);
+    notifyListeners();
+  }
+
+  Future<void> toggleNight() async {
+    nightMode = !nightMode;
+    await _prefs?.setBool('night', nightMode);
+    notifyListeners();
+  }
+
+  void setRainLock(bool v) {
+    rainLock = v;
+    notifyListeners();
+  }
+
+  Future<void> setHomeNumber(String v) async {
+    homeNumber = v.trim();
+    await _prefs?.setString('home', homeNumber);
+    notifyListeners();
+  }
+
+  Future<bool> navigateTo(String dest) async {
+    lastDestination = dest;
+    await _prefs?.setString('dest', dest);
+    return NavigationLauncher.navigate(dest, travelMode);
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _clock?.cancel();
+    _slow?.cancel();
+    WakelockPlus.disable();
+    bridge.setBrightness(-1);
+    super.dispose();
+  }
+}
