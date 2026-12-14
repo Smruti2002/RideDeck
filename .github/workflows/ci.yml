@@ -16,6 +16,7 @@ jobs:
         run: git clone --depth=1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.35.0"
           channel: stable
           cache: true
       - run: flutter pub get
@@ -38,6 +39,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.35.0"
           channel: stable
           cache: true
       - run: flutter pub get
