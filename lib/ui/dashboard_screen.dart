@@ -1,0 +1,474 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/heat_watchdog.dart';
+import '../services/navigation_launcher.dart';
+import '../state/dashboard_state.dart';
+import 'rain_lock.dart';
+import 'riding_view.dart';
+import 'tile.dart';
+
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<DashboardState>();
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                if (s.heat != HeatLevel.normal) _HeatBanner(s.heat),
+                if (s.gps != GpsStatus.ok && s.gps != GpsStatus.starting)
+                  _GpsBanner(s.gps, onTap: s.fixGps),
+                Expanded(
+                  child: s.ridingView
+                      ? RidingView(s)
+                      : LayoutBuilder(
+                          builder: (context, c) {
+                            // Fit every tile on screen with no scrolling:
+                            // landscape 5 x 2, portrait 2 x 5.
+                            final wide = c.maxWidth > c.maxHeight;
+                            final cols = wide ? 5 : 2;
+                            final tiles = _tiles(context, s);
+                            final rows = (tiles.length / cols).ceil();
+                            return Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Column(
+                                children: [
+                                  for (var r = 0; r < rows; r++) ...[
+                                    if (r > 0) const SizedBox(height: 8),
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          for (var k = 0; k < cols; k++) ...[
+                                            if (k > 0) const SizedBox(width: 8),
+                                            Expanded(
+                                              child: r * cols + k < tiles.length
+                                                  ? tiles[r * cols + k]
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+            if (s.rainLock)
+              RainLockOverlay(onUnlock: () => s.setRainLock(false)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _tiles(BuildContext context, DashboardState s) {
+    final two = s.travelMode == TravelMode.twoWheeler;
+    return [
+      Tile(
+        semanticLabel: 'Speed. Tap for riding view',
+        onTap: s.enterRidingView,
+        child: BigLabel(
+          s.speedKmh.round().toString(),
+          caption: 'km/h',
+          size: 88,
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Trip',
+        onTap: s.resetTrip,
+        child: BigLabel(
+          s.trip.distanceKm.toStringAsFixed(1),
+          caption: 'km trip · tap to reset',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Clock',
+        child: BigLabel(
+          hhmm(s.now),
+          caption: 'max ${s.trip.maxSpeedKmh.round()} km/h',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Battery',
+        color: s.batteryPercent <= 15 && !s.charging
+            ? Colors.red.shade200
+            : null,
+        child: BigLabel(
+          '${s.batteryPercent}%',
+          caption: s.charging ? 'charging' : 'battery',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Navigate',
+        onTap: () => askDestination(context, s),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(two ? Icons.two_wheeler : Icons.directions_car, size: 48),
+            const Text(
+              'Navigate',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+            Text(two ? 'two-wheeler' : 'car'),
+          ],
+        ),
+      ),
+      _MusicTile(s),
+      Tile(
+        semanticLabel: 'Call home',
+        onTap: () => s.homeNumber.isEmpty
+            ? askHome(context, s)
+            : NavigationLauncher.call(s.homeNumber),
+        child: const BigLabel('Call home', size: 30),
+      ),
+      Tile(
+        semanticLabel: 'Nearest fuel',
+        onTap: NavigationLauncher.nearestFuel,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.local_gas_station, size: 48),
+            Text(
+              'Fuel',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Rain lock',
+        onTap: () => s.setRainLock(true),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.water_drop, size: 48),
+            Text(
+              'Rain lock',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+      Tile(
+        semanticLabel: 'Settings',
+        onTap: () => showSettings(context),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.settings, size: 48),
+            Text(
+              'Settings',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  static String hhmm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  static Future<String?> prompt(
+    BuildContext context,
+    String title,
+    String hint, {
+    String initial = '',
+    TextInputType? type,
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (_) =>
+          PromptDialog(title: title, hint: hint, initial: initial, type: type),
+    );
+  }
+
+  static Future<void> askDestination(
+    BuildContext context,
+    DashboardState s,
+  ) async {
+    final d = await prompt(
+      context,
+      'Where to?',
+      'Place or address',
+      initial: s.lastDestination,
+    );
+    if (d == null || d.trim().isEmpty) return;
+    final ok = await s.navigateTo(d.trim());
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
+      );
+    }
+  }
+
+  static Future<void> askHome(BuildContext context, DashboardState s) async {
+    final n = await prompt(
+      context,
+      'Home phone number',
+      '+91…',
+      initial: s.homeNumber,
+      type: TextInputType.phone,
+    );
+    if (n != null) await s.setHomeNumber(n);
+  }
+
+  static void showSettings(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => Consumer<DashboardState>(
+        builder: (context, s, _) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: const Text('Night theme'),
+                value: s.nightMode,
+                onChanged: (_) => s.toggleNight(),
+              ),
+              SwitchListTile(
+                title: const Text('Car mode'),
+                subtitle: const Text('Navigation uses driving routes'),
+                value: s.travelMode == TravelMode.car,
+                onChanged: (v) =>
+                    s.setTravelMode(v ? TravelMode.car : TravelMode.twoWheeler),
+              ),
+              ListTile(
+                title: const Text('Home phone number'),
+                subtitle: Text(s.homeNumber.isEmpty ? 'Not set' : s.homeNumber),
+                onTap: () => askHome(context, s),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MusicTile extends StatelessWidget {
+  const _MusicTile(this.s);
+  final DashboardState s;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!s.mediaAccess) {
+      return Tile(
+        semanticLabel: 'Enable music controls',
+        onTap: s.bridge.openMediaAccessSettings,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.music_note, size: 48),
+            Text(
+              'Enable music',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+            Text('tap, then allow RideDeck'),
+          ],
+        ),
+      );
+    }
+    final m = s.media;
+    return Tile(
+      semanticLabel: 'Music',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            m?.title ?? 'Nothing playing',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          if (m?.artist != null)
+            Text(m!.artist!, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                iconSize: 44,
+                icon: const Icon(Icons.skip_previous),
+                onPressed: () => s.bridge.mediaCommand('previous'),
+              ),
+              IconButton(
+                iconSize: 52,
+                icon: Icon(
+                  m?.playing == true ? Icons.pause_circle : Icons.play_circle,
+                ),
+                onPressed: () => s.bridge.mediaCommand('playPause'),
+              ),
+              IconButton(
+                iconSize: 44,
+                icon: const Icon(Icons.skip_next),
+                onPressed: () => s.bridge.mediaCommand('next'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeatBanner extends StatelessWidget {
+  const _HeatBanner(this.level);
+  final HeatLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, text) = switch (level) {
+      HeatLevel.warm => (Colors.amber, 'Phone warm: dimmed, GPS slowed'),
+      HeatLevel.hot => (
+        Colors.deepOrange,
+        'PHONE HOT: unplug charger, shade phone',
+      ),
+      _ => (Colors.red, 'CRITICAL HEAT: stop and let it cool'),
+    };
+    return Container(
+      width: double.infinity,
+      color: color,
+      padding: const EdgeInsets.all(12),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          color: Colors.black,
+        ),
+      ),
+    );
+  }
+}
+
+class _GpsBanner extends StatelessWidget {
+  const _GpsBanner(this.status, {required this.onTap});
+  final GpsStatus status;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = switch (status) {
+      GpsStatus.noPermission =>
+        'Location permission needed for speed. Tap to allow',
+      GpsStatus.deniedForever => 'Location blocked. Tap to open app settings',
+      _ => 'Location is off. Tap to open location settings',
+    };
+    return Material(
+      color: Colors.blueGrey,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Text prompt that stays usable with the keyboard up. On short screens
+/// (landscape phones) it drops the title and puts field and buttons on one row
+/// so the field is never scrolled out of view.
+class PromptDialog extends StatefulWidget {
+  const PromptDialog({
+    super.key,
+    required this.title,
+    required this.hint,
+    this.initial = '',
+    this.type,
+  });
+
+  final String title, hint, initial;
+  final TextInputType? type;
+
+  @override
+  State<PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<PromptDialog> {
+  // Prefilled text starts fully selected, so typing replaces it.
+  late final TextEditingController _ctl =
+      TextEditingController(text: widget.initial)
+        ..selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.initial.length,
+        );
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _ok() => Navigator.pop(context, _ctl.text);
+  void _cancel() => Navigator.pop(context);
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).height < 500;
+    final field = TextField(
+      controller: _ctl,
+      autofocus: true,
+      keyboardType: widget.type,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => _ok(),
+      decoration: InputDecoration(
+        labelText: compact ? widget.title : null,
+        hintText: widget.hint,
+      ),
+    );
+    final cancel = TextButton(onPressed: _cancel, child: const Text('Cancel'));
+    final ok = FilledButton(onPressed: _ok, child: const Text('OK'));
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: compact
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: 8),
+                  cancel,
+                  const SizedBox(width: 8),
+                  ok,
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  field,
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [cancel, const SizedBox(width: 8), ok],
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
