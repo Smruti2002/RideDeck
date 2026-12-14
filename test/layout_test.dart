@@ -104,5 +104,16 @@ void dialogTests() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('OK'), findsOneWidget);
+    // With the keyboard (200 px) up, the field and both buttons must sit in
+    // the visible area above it.
+    for (final f in [
+      find.byType(TextField),
+      find.text('OK'),
+      find.text('Cancel'),
+    ]) {
+      final r = tester.getRect(f);
+      expect(r.bottom <= 411 - 200, isTrue, reason: '$f at $r');
+      expect(r.top >= 0, isTrue);
+    }
   });
 }

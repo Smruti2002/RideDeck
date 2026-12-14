@@ -186,29 +186,10 @@ class DashboardScreen extends StatelessWidget {
     String initial = '',
     TextInputType? type,
   }) {
-    final ctl = TextEditingController(text: initial);
     return showDialog<String>(
       context: context,
-      builder: (_) => AlertDialog(
-        scrollable: true,
-        title: Text(title),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          keyboardType: type,
-          decoration: InputDecoration(hintText: hint),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, ctl.text),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          PromptDialog(title: title, hint: hint, initial: initial, type: type),
     );
   }
 
@@ -397,6 +378,92 @@ class _GpsBanner extends StatelessWidget {
             style: const TextStyle(fontSize: 18, color: Colors.white),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Text prompt that stays usable with the keyboard up. On short screens
+/// (landscape phones) it drops the title and puts field and buttons on one row
+/// so the field is never scrolled out of view.
+class PromptDialog extends StatefulWidget {
+  const PromptDialog({
+    super.key,
+    required this.title,
+    required this.hint,
+    this.initial = '',
+    this.type,
+  });
+
+  final String title, hint, initial;
+  final TextInputType? type;
+
+  @override
+  State<PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<PromptDialog> {
+  late final TextEditingController _ctl = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _ok() => Navigator.pop(context, _ctl.text);
+  void _cancel() => Navigator.pop(context);
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).height < 500;
+    final field = TextField(
+      controller: _ctl,
+      autofocus: true,
+      keyboardType: widget.type,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => _ok(),
+      decoration: InputDecoration(
+        labelText: compact ? widget.title : null,
+        hintText: widget.hint,
+      ),
+    );
+    final cancel = TextButton(onPressed: _cancel, child: const Text('Cancel'));
+    final ok = FilledButton(onPressed: _ok, child: const Text('OK'));
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: compact
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: 8),
+                  cancel,
+                  const SizedBox(width: 8),
+                  ok,
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  field,
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [cancel, const SizedBox(width: 8), ok],
+                  ),
+                ],
+              ),
       ),
     );
   }
