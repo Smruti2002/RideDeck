@@ -11,8 +11,9 @@ Design: [docs/SDD.md](docs/SDD.md). Android first (min Android 10, tested on rea
 ## Setup
 
 1. Install [Flutter](https://docs.flutter.dev/get-started/install) (stable, 3.35 or newer) and Android Studio with an Android SDK.
-2. `flutter pub get`
-3. `flutter analyze && flutter test`
+2. Use **JDK 17 or 21** for Android builds (JDK 25 fails with this project's Gradle 8.12). Android Studio bundles a suitable JDK; otherwise run `flutter config --jdk-dir=<path to JDK 21>`. Check with `flutter doctor -v`.
+3. `flutter pub get`
+4. `flutter analyze && flutter test`
 
 ## Testing M1 on a Mac with the Android emulator
 
