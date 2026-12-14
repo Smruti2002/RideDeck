@@ -30,9 +30,13 @@ class Speedometer extends StatelessWidget {
                 context,
               ).colorScheme.onSurface.withValues(alpha: 0.15),
             ),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 56),
+            // The readout sits in the open gap below the hub so the needle
+            // and hub never cross the digits.
+            child: Align(
+              alignment: const Alignment(0, 0.62),
+              child: SizedBox(
+                width: 180,
+                height: 140,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Column(
@@ -133,7 +137,7 @@ class _GaugePainter extends CustomPainter {
     final dir = Offset(math.cos(ang), math.sin(ang));
     canvas.drawLine(
       c,
-      c + dir * (r - 28),
+      c + dir * (r - 92), // stops inside the tick labels
       Paint()
         ..color = Colors.deepOrange
         ..strokeWidth = 7

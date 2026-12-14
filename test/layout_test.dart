@@ -6,6 +6,7 @@ import 'package:ridedeck/ui/dashboard_screen.dart';
 
 void main() {
   ridingViewTests();
+  dialogTests();
   for (final size in const [
     Size(411, 891),
     Size(891, 411),
@@ -70,4 +71,38 @@ void ridingViewTests() {
       }
     });
   }
+}
+
+void dialogTests() {
+  testWidgets('dialogs scroll with the keyboard up in landscape', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(891, 411);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => DashboardState(),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => DashboardScreen.askHome(
+                  context,
+                  context.read<DashboardState>(),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('OK'), findsOneWidget);
+  });
 }

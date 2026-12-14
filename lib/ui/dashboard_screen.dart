@@ -190,6 +190,7 @@ class DashboardScreen extends StatelessWidget {
     return showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: TextField(
           controller: ctl,
