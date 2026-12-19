@@ -15,7 +15,7 @@ The repo is public: never commit keys. App settings go in `env/*.json` (ignored;
 ## Setup
 
 1. Install [Flutter](https://docs.flutter.dev/get-started/install) (stable 3.50.3 or newer; CI pins 3.50.3) and Android Studio with an Android SDK.
-2. Use **JDK 17 or newer** for Android builds (the project uses Gradle 9.5 and Android Gradle plugin 9.3, which support JDK 17 to 25). Android Studio bundles a suitable JDK; to pick another, run `flutter config --jdk-dir=<path to JDK>`. Check with `flutter doctor -v`.
+2. Use **JDK 21 or newer** for Android builds (the map library, maplibre_gl, compiles with Java 21; Gradle 9.5 and Android Gradle plugin 9.3 support JDK 17 to 25). Android Studio bundles a suitable JDK; to pick another, run `flutter config --jdk-dir=<path to JDK>`. Check with `flutter doctor -v`.
 3. `flutter pub get`
 4. `flutter analyze && flutter test`
 5. Run with `flutter run --dart-define=FIXTURE_ROUTING=true` to try the map without any accounts, or with `--dart-define-from-file=env/dev.json` once the proxy is set up ([docs/M1b.md](docs/M1b.md)).
