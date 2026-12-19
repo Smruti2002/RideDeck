@@ -212,7 +212,8 @@ void main() {
       () =>
           dash.lastFix != null &&
           distanceM(dash.lastFix!.point, ride.last.point) < 30,
-      timeout: const Duration(minutes: 7),
+      // 929 points at one a second is about 15.5 min from the replay start.
+      timeout: const Duration(minutes: 16),
       what: 'the GPS replay to reach the end of the route',
     );
     await run(tester, const Duration(seconds: 3));
@@ -231,5 +232,5 @@ void main() {
     expect(dark.length, greaterThan(60), reason: 'GPS stopped with screen off');
     final want = rideLengthFrom(ride, pts.first.point);
     expect(r.stats.distanceM, closeTo(want, want * 0.03));
-  });
+  }, timeout: const Timeout(Duration(minutes: 25)));
 }
