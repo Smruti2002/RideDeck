@@ -60,6 +60,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "getMediaInfo" -> result.success(mediaInfo())
+                    "getFreeBytes" -> result.success(android.os.StatFs(filesDir.path).availableBytes)
                     "mediaCommand" -> {
                         val c = activeController()
                         when (call.argument<String>("command")) {
