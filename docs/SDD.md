@@ -68,7 +68,8 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Map | Ask before rerouting | Solo | M1b | No |
 | Map | Route styles: Fastest, Fun (curvy), Simple (main roads, fewer turns) | Solo | M1b | Proxy |
 | Map | Offline area download | Solo | M1b | No |
-| Map | Offline trip pack: corridor tiles, route, pumps, hospitals, mechanics | Solo | M2b | No |
+| Map | Offline trip pack: whole route corridor downloaded before the ride starts | Solo | M1b | No |
+| Map | Trip pack places: pumps, hospitals, police, mechanics along the route | Solo | M2b | No |
 | Map | Google Maps hand-off for live traffic | Solo | M1 (done) | No |
 | Ride capture | Start, pause, end; foreground recording | Solo | M2 | No |
 | Ride capture | Stats, stop and traffic-time detection, replay, history | Solo | M2 | No |
@@ -120,7 +121,8 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 - Riding with the route: the route line stays on the map, with a big next-turn banner (arrow, distance, street name) and remaining distance and ETA.
 - **Ask before rerouting:** when the rider leaves the route, the app shows a big "New route?" prompt instead of silently changing it. Riders can switch to automatic rerouting in Settings.
 - "Open in Google Maps" stays as a secondary button for live traffic.
-- Offline: the visible area and the current route corridor are cached; the rider can download their city or a trip area ahead of time. Saved places and recent searches work offline; search and new routes need a connection.
+- **Offline trip pack, downloaded before the ride.** When a route is planned, the app downloads the map for the whole route corridor before the ride starts, together with the route itself, its turn instructions and the alternatives. It does this automatically on Wi-Fi or with one tap on mobile data, and shows the size first. The ride's Start button shows "Map saved for offline" with a tick once it's done. If the rider starts before the download finishes, they get a warning that parts of the route won't show without a signal. From M2b the pack also holds pumps, hospitals, police and mechanics along the route.
+- Saved places, recent searches and every downloaded trip pack work offline. Searching for a new place needs a connection.
 
 ### Ride capture and history (M2)
 
@@ -142,7 +144,7 @@ These five come right after ride capture because a solo rider's biggest worry is
 - **Fuel range and next-pump warning.** Range = (fuel left) × (km per litre learned from the fuel log). Fuel left starts from the last fill and drops with distance ridden. On a route, the app finds pumps along it from OpenStreetMap and warns early: "Next pump in 340 km; range about 210 km. Fill up at Tandi (12 km)." The fuel tile shows range in km.
 - **Break reminders.** After about 2 hours of riding without a stop, suggests a break and shows the nearest dhaba or chai stop along the route.
 
-**Later in the kit:** the **family live link** (M3), a web page family opens without the app, showing position and nearest place for this ride only, ending with the ride; and the **offline trip pack** (M2b), one tap to save the route corridor tiles, the route, and pumps, hospitals and mechanics along it.
+**Later in the kit:** the **family live link** (M3), a web page family opens without the app, showing position and nearest place for this ride only, ending with the ride; and the places layer of the **offline trip pack** (M2b): pumps, hospitals, police and mechanics along the route, saved with the map the pack already holds from M1b.
 
 ### Group rides (M3 and M4)
 
@@ -266,7 +268,15 @@ Provider URLs come from remote config, not the app build, so a provider can be s
 | Fun | `use_curvature` high, `use_highways` low, `use_trails` 0 (stay off unpaved roads) | `use_curvature` is marked beta and India's road-surface tags are patchy; field-test that Fun routes avoid broken roads |
 | Simple | `use_highways` high, extra cost per turn (`maneuver_penalty` raised) | Main roads, fewer turns, fewer narrow lanes |
 
-**Offline.** MapLibre caches recently seen tiles. The rider can download an area (city or trip corridor) within OpenFreeMap's limit of 3,000 tiles or 50 MB per download; bigger areas are split into several downloads. A route fetched before losing signal stays on the map and the next-turn banner keeps working, since it only needs GPS and the saved maneuvers.
+**Offline trip pack.** Every planned route is downloaded before the ride:
+
+1. **Corridor:** the route line plus 3 km on each side (10 km at the start and end and around towns), at zoom levels 5 to 15. Zoom 15 shows lanes and turns clearly enough to ride by; closer zooms reuse zoom 15 data. Fun and Simple alternatives are added if the rider asks.
+2. **Size:** about 0.1 to 0.2 MB per km of route. A 30 km commute is about 5 MB, and Manali to Leh (about 480 km) is about 60 to 100 MB. These are estimates until we measure real packs.
+3. **Limits:** OpenFreeMap allows 3,000 tiles or 50 MB per download, so long routes are split into numbered parts that download one after another (Manali to Leh is about 2 to 3 parts). The app shows a single progress bar and resumes after a dropped connection.
+4. **Saved with it:** the route, every maneuver for the next-turn banner, the ETA, and (from M2b) pumps, hospitals, police and mechanics within 2 km of the route.
+5. **Off the route with no signal:** the map still shows the area around the corridor, the planned line stays visible, and the app points back to the nearest point on the route. It can't work out a new route without a signal until routing runs on the phone (Valhalla can do this; planned with voice navigation in M5).
+6. **Storage:** packs stay until the rider deletes them, or for 30 days after the ride if they choose auto-clean. Settings shows each pack and its size, and the app warns before a download if less than 500 MB would be left free.
+7. **Group rides:** the leader's shared route comes with the same pack, and each member's phone downloads it when they join (M4).
 
 **Group map (M3).** Riders are drawn as a GeoJSON layer on the same map: a coloured dot with name and heading, faded with "last seen" after 60 seconds. The leader's shared route is a second layer. Both update every 5 to 10 seconds from the Realtime Database without redrawing the map.
 
@@ -593,9 +603,9 @@ Monitoring: Crashlytics for crashes, Firebase Performance for start time and fra
 | Milestone | Scope | Gate |
 | --- | --- | --- |
 | M1 · Dashboard (done) | Glove tiles, speed and gauge, Google Maps hand-off, music controls, rain lock, themes, heat watchdog | Unit and bench tests pass; a week of your own commutes |
-| M1b · In-app map | Map screen and map tile, search with suggestions, saved places, Fastest, Fun and Simple routes, riding with route line and next-turn banner, ask before rerouting, offline area download, Google Maps as optional button, search and routing proxy with App Check and no keys in the app | Unit tests for search debounce and off-route logic; 10 real trips where the next-turn banner is correct at every turn |
+| M1b · In-app map | Map screen and map tile, search with suggestions, saved places, Fastest, Fun and Simple routes, riding with route line and next-turn banner, ask before rerouting, offline trip pack downloaded before every planned ride, Google Maps as optional button, search and routing proxy with App Check and no keys in the app | Unit tests for search debounce and off-route logic; 10 real trips where the next-turn banner is correct at every turn; one 100 km+ ride in flight mode after downloading its trip pack shows the map and every turn |
 | M2 · Ride capture | Recording, stats, stop detection, replay, unlimited history, destination mode, GPX export, fuel log, bike profile, service reminders, parking spot | 10 rides, distance within 3% of the bike's odometer |
-| M2b · Solo safety and range kit | Check-in timer, crash detection and SOS by SMS, manual SOS, emergency screen and medical ID, fuel range and next-pump warning, break reminders, offline trip pack | Crash tests (layer 7) pass; 10 check-in rides with no false texts; fuel range within 10% over 5 fills. **Reddit check-in after this milestone.** |
+| M2b · Solo safety and range kit | Check-in timer, crash detection and SOS by SMS, manual SOS, emergency screen and medical ID, fuel range and next-pump warning, break reminders, trip pack places (pumps, hospitals, mechanics) | Crash tests (layer 7) pass; 10 check-in rides with no false texts; fuel range within 10% over 5 fills. **Reddit check-in after this milestone.** |
 | M3 · Backend and group rooms | Firebase, anonymous and Google sign-in, backup, age check, rooms with leader approval, live group map, last seen, family live link | Simulated 10-rider group runs without errors; 1,000-rider load test passes (layer 3b); security rule tests and the join-approval test pass |
 | M4 · Group tools | Gap alerts, snooze and mute, shared route and trip pack, quick messages, regroup pin, roll call, pack fuel view, crash and SOS alerts to the group | Field tests with 3, then 8 to 10 riders pass |
 | M5 · Planning and AI | Weather along the route, AI ride analysis and planning, voice turn-by-turn and rerouting, shareable ride card | 12+ testers for 14 days in closed beta |
