@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+# The default token only needs to read the repo; nothing here writes back.
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
