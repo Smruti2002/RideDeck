@@ -6,6 +6,7 @@ import 'package:ridedeck/dev/fixture_services.dart';
 import 'package:ridedeck/main.dart';
 import 'package:ridedeck/services/map/place_store.dart';
 import 'package:ridedeck/services/map/trip_pack.dart';
+import 'package:ridedeck/services/ride/ride_store.dart';
 import 'package:ridedeck/state/dashboard_state.dart';
 import 'package:ridedeck/ui/home_screen.dart';
 import 'package:ridedeck/ui/map/schematic_map_view.dart';
@@ -20,6 +21,7 @@ class Harness {
   }
 
   final store = MemoryPlaceStore();
+  final rideStore = MemoryRideStore();
   final routing = FixtureRoutingService();
   final search = FixtureSearchService();
   final engine = FakeOfflineEngine();
@@ -40,6 +42,7 @@ class Harness {
     return RideDeckRoot(
       dashboard: dash,
       store: store,
+      rideStore: rideStore,
       search: search,
       routing: routing,
       engine: engine,

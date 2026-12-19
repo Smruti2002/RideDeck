@@ -10,7 +10,10 @@ import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
 import 'dashboard_screen.dart';
 import 'home_screen.dart';
+import '../state/ride_state.dart';
 import 'map/map_scene.dart';
+import 'ride_actions.dart';
+import 'rides_screen.dart' show km;
 import 'music_panel.dart';
 import 'speedometer.dart';
 import 'theme.dart';
@@ -26,6 +29,7 @@ class JustRideView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = RideColors.of(context);
     final nav = context.watch<NavigationController>();
+    final rides = context.watch<RideController>();
     final fix = s.lastFix;
     final status = Row(
       children: [
@@ -34,9 +38,15 @@ class JustRideView extends StatelessWidget {
           backgroundColor: s.gps == GpsStatus.ok ? c.ok : Colors.amber,
         ),
         const SizedBox(width: 6),
+        if (rides.active) ...[
+          _RecChip(paused: rides.paused),
+          const SizedBox(width: 8),
+        ],
         Expanded(
           child: Text(
-            'Trip ${s.trip.distanceKm.toStringAsFixed(1)} km · max ${s.trip.maxSpeedKmh.round()}',
+            rides.active
+                ? '${km(rides.stats!.distanceM)} km · max ${rides.stats!.maxSpeedKmh.round()}'
+                : 'Trip ${s.trip.distanceKm.toStringAsFixed(1)} km · max ${s.trip.maxSpeedKmh.round()}',
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 15,
@@ -202,7 +212,7 @@ class JustRideView extends StatelessWidget {
         ),
       ),
     );
-    final end = _HoldToEnd(onEnd: () => Navigator.of(context).maybePop());
+    final end = _HoldToEnd(onEnd: () => RideActions.end(context));
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -373,4 +383,50 @@ class _HoldToEndState extends State<_HoldToEnd> {
       ),
     );
   }
+}
+
+/// "● REC" or "PAUSED"; tap to pause or resume recording.
+class _RecChip extends StatelessWidget {
+  const _RecChip({required this.paused});
+  final bool paused;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: paused
+        ? 'Recording paused. Tap to resume'
+        : 'Recording. Tap to pause',
+    child: InkWell(
+      key: const ValueKey('rec-chip'),
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => RideActions.togglePause(context),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 36),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: paused ? const Color(0xFFF9A825) : const Color(0xFFC62828),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              paused ? Icons.pause : Icons.fiber_manual_record,
+              size: 14,
+              color: Colors.white,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              paused ? 'PAUSED' : 'REC',
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

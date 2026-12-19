@@ -65,12 +65,21 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   bool _suppressAuto = false;
   DateTime? _stillSince;
   String homeNumber = '';
+
+  /// The phone has no screen lock and the rider hasn't dismissed the hint.
+  bool screenLockHint = false;
   String lastDestination = '';
 
   SharedPreferences? _prefs;
   StreamSubscription<dynamic>? _posSub;
   Timer? _clock, _slow;
   bool _slowGps = false;
+  bool _lowBatteryGps = false;
+
+  /// A ride is recording: GPS runs in a foreground service with a
+  /// notification, so it keeps going with the screen locked (SDD: no
+  /// background location permission).
+  bool recording = false;
   double? _lastBrightness;
 
   Future<void> start() async {
@@ -81,6 +90,9 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
     autoNight = _prefs!.getBool('autoNight') ?? true;
     homeNumber = _prefs!.getString('home') ?? '';
     lastDestination = _prefs!.getString('dest') ?? '';
+    if (!(_prefs!.getBool('screenLockHintDone') ?? false)) {
+      screenLockHint = (await bridge.isDeviceSecure()) == false;
+    }
     await WakelockPlus.enable();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       now = DateTime.now();
@@ -103,6 +115,12 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
       batteryTempC: await bridge.batteryTempC(),
     );
     if (level != heat) await _applyHeat(level);
+    // Battery under 15%: GPS every 2 s instead of every second.
+    final low = batteryPercent < 15 && !charging;
+    if (low != _lowBatteryGps) {
+      _lowBatteryGps = low;
+      if (gps == GpsStatus.ok) await _startGps();
+    }
     mediaAccess = await bridge.hasMediaAccess();
     media = mediaAccess ? await bridge.mediaInfo() : null;
     notifyListeners();
@@ -190,7 +208,19 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
           locationSettings: AndroidSettings(
             accuracy: LocationAccuracy.best,
             distanceFilter: 0,
-            intervalDuration: Duration(seconds: _slowGps ? 3 : 1),
+            intervalDuration: Duration(
+              seconds: _slowGps ? 3 : (_lowBatteryGps ? 2 : 1),
+            ),
+            foregroundNotificationConfig: recording
+                ? const ForegroundNotificationConfig(
+                    notificationTitle: 'RideDeck is recording your ride',
+                    notificationText:
+                        'Location is used only while this ride records.',
+                    notificationChannelName: 'Ride recording',
+                    setOngoing: true,
+                    enableWakeLock: true,
+                  )
+                : null,
           ),
         ).listen(
           _onPosition,
@@ -208,6 +238,8 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
       speedMs: p.speed < 0 ? 0.0 : p.speed,
       headingDeg: p.heading < 0 ? (lastFix?.headingDeg ?? 0) : p.heading,
       accuracyM: p.accuracy,
+      altitudeM: p.altitude == 0 && p.altitudeAccuracy == 0 ? null : p.altitude,
+      mocked: p.isMocked,
     ),
   );
 
@@ -224,6 +256,8 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
       speedMs: f.speedMs,
       headingDeg: heading,
       accuracyM: f.accuracyM,
+      altitudeM: f.altitudeM,
+      mocked: f.mocked,
     );
     speedKmh = f.speedKmh;
     trip.addFix(f.point.lat, f.point.lng, f.speedMs, f.accuracyM);
@@ -264,6 +298,21 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   void exitRidingView() {
     ridingView = false;
     _suppressAuto = true;
+    notifyListeners();
+  }
+
+  /// Moves GPS into (or out of) the recording foreground service.
+  Future<void> setRecording(bool on) async {
+    if (recording == on) return;
+    recording = on;
+    if (on) await bridge.askNotificationPermission();
+    if (gps == GpsStatus.ok && positionOverride == null) await _startGps();
+    notifyListeners();
+  }
+
+  Future<void> dismissScreenLockHint() async {
+    screenLockHint = false;
+    await _prefs?.setBool('screenLockHintDone', true);
     notifyListeners();
   }
 

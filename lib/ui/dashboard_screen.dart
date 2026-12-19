@@ -7,7 +7,10 @@ import '../services/map/trip_pack_manager.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
+import 'app_lock.dart';
+import 'garage_screen.dart';
 import 'home_screen.dart';
+import 'rides_screen.dart';
 import 'just_ride_view.dart';
 import 'rain_lock.dart';
 import 'route_preview_screen.dart';
@@ -176,11 +179,17 @@ class DashboardScreen extends StatelessWidget {
     String hint, {
     String initial = '',
     TextInputType? type,
+    bool obscure = false,
   }) {
     return showDialog<String>(
       context: context,
-      builder: (_) =>
-          PromptDialog(title: title, hint: hint, initial: initial, type: type),
+      builder: (_) => PromptDialog(
+        title: title,
+        hint: hint,
+        initial: initial,
+        type: type,
+        obscure: obscure,
+      ),
     );
   }
 
@@ -246,6 +255,25 @@ class DashboardScreen extends StatelessWidget {
                     v ? TravelMode.car : TravelMode.twoWheeler,
                   ),
                 ),
+                ListTile(
+                  title: const Text('Bike and fuel'),
+                  subtitle: const Text(
+                    'Bike profile, fuel log, service reminders, parking',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const GarageScreen(),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Rides'),
+                  subtitle: const Text('History, replay and GPX export'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => RideHistoryScreen.open(context),
+                ),
+                const _PinTile(),
                 ListTile(
                   title: const Text('Home phone number'),
                   subtitle: Text(
@@ -489,10 +517,12 @@ class PromptDialog extends StatefulWidget {
     required this.hint,
     this.initial = '',
     this.type,
+    this.obscure = false,
   });
 
   final String title, hint, initial;
   final TextInputType? type;
+  final bool obscure;
 
   @override
   State<PromptDialog> createState() => _PromptDialogState();
@@ -523,6 +553,7 @@ class _PromptDialogState extends State<PromptDialog> {
       controller: _ctl,
       autofocus: true,
       keyboardType: widget.type,
+      obscureText: widget.obscure,
       textInputAction: TextInputAction.done,
       onSubmitted: (_) => _ok(),
       decoration: InputDecoration(
@@ -567,4 +598,51 @@ class _PromptDialogState extends State<PromptDialog> {
       ),
     );
   }
+}
+
+/// Set or remove the app PIN that guards ride history.
+class _PinTile extends StatefulWidget {
+  const _PinTile();
+
+  @override
+  State<_PinTile> createState() => _PinTileState();
+}
+
+class _PinTileState extends State<_PinTile> {
+  bool? _has;
+
+  @override
+  void initState() {
+    super.initState();
+    AppLock.hasPin().then((v) {
+      if (mounted) setState(() => _has = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    title: const Text('App PIN for ride history'),
+    subtitle: Text(
+      _has == true ? 'On · tap to remove' : 'Off · tap to set a PIN',
+    ),
+    onTap: () async {
+      if (_has == true) {
+        if (!await AppLock.check(context)) return;
+        await AppLock.clearPin();
+      } else {
+        if (!context.mounted) return;
+        final pin = await DashboardScreen.prompt(
+          context,
+          'New app PIN',
+          '4 or more digits',
+          type: TextInputType.number,
+          obscure: true,
+        );
+        if (pin == null || pin.trim().length < 4) return;
+        await AppLock.setPin(pin.trim());
+      }
+      final v = await AppLock.hasPin();
+      if (mounted) setState(() => _has = v);
+    },
+  );
 }

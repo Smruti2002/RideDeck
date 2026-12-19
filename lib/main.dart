@@ -19,9 +19,12 @@ import 'services/map/proxy_client.dart';
 import 'services/map/trip_pack.dart';
 import 'services/map/trip_pack_manager.dart';
 import 'services/navigation_launcher.dart';
+import 'services/ride/ride_store.dart';
 import 'state/dashboard_state.dart';
+import 'state/garage_state.dart';
 import 'state/navigation_state.dart';
 import 'state/places_state.dart';
+import 'state/ride_state.dart';
 import 'ui/home_screen.dart';
 import 'ui/map/map_scene.dart';
 import 'ui/map/maplibre_map_view.dart';
@@ -46,6 +49,13 @@ Future<void> main() async {
     debugPrint('database unavailable, using memory: $e');
     store = MemoryPlaceStore();
   }
+  RideStore rides;
+  try {
+    rides = await SqliteRideStore.open();
+  } catch (e) {
+    debugPrint('ride database unavailable, using memory: $e');
+    rides = MemoryRideStore();
+  }
   final proxy = ProxyClient(baseUrl: config.proxyUrl, appCheckToken: appCheck);
   // Emulator testing without the proxy: the fixture route and its GPX files.
   const fixtures = bool.fromEnvironment('FIXTURE_ROUTING');
@@ -54,6 +64,7 @@ Future<void> main() async {
     RideDeckRoot(
       dashboard: DashboardState(),
       store: store,
+      rideStore: rides,
       search: fixtures ? FixtureSearchService() : ProxySearchService(proxy),
       routing: fixtures ? FixtureRoutingService() : ProxyRoutingService(proxy),
       engine: MapLibreOfflineEngine(),
@@ -117,6 +128,7 @@ class RideDeckRoot extends StatelessWidget {
     super.key,
     required this.dashboard,
     required this.store,
+    required this.rideStore,
     required this.search,
     required this.routing,
     required this.engine,
@@ -132,6 +144,7 @@ class RideDeckRoot extends StatelessWidget {
 
   final DashboardState dashboard;
   final PlaceStore store;
+  final RideStore rideStore;
   final SearchService search;
   final RoutingService routing;
   final OfflineMapEngine engine;
@@ -164,6 +177,32 @@ class RideDeckRoot extends StatelessWidget {
             config: config,
             freeBytes: dashboard.bridge.freeBytes,
           )..load(),
+        ),
+        ChangeNotifierProvider<GarageState>(
+          create: (_) => GarageState(rideStore)..load(),
+        ),
+        ChangeNotifierProvider<RideController>(
+          lazy: false,
+          create: (ctx) {
+            final garage = ctx.read<GarageState>();
+            final rides = RideController(
+              store: rideStore,
+              fixes: dashboard.fixes,
+              reverse: (p) async => (await search.reverse(p))?.name,
+              freeBytes: dashboard.bridge.freeBytes,
+              onRecordingChanged: dashboard.setRecording,
+              onRideEnded: (r, last) {
+                garage.addRideDistance(r.stats.distanceM / 1000);
+                if (last != null) garage.park(last);
+              },
+            )..load();
+            // Battery under 5%: save and end the ride.
+            dashboard.addListener(
+              () =>
+                  rides.onBattery(dashboard.batteryPercent, dashboard.charging),
+            );
+            return rides;
+          },
         ),
         ChangeNotifierProvider<NavigationController>(
           // Created at once so it hears every GPS fix from the start.

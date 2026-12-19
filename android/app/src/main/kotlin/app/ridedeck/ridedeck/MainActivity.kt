@@ -1,6 +1,9 @@
 package app.ridedeck.ridedeck
 
+import android.Manifest
+import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.session.MediaController
@@ -60,6 +63,22 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "getMediaInfo" -> result.success(mediaInfo())
+                    "askNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
+                        }
+                        result.success(null)
+                    }
+                    "isDeviceSecure" -> {
+                        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+                        result.success(km.isDeviceSecure)
+                    }
+                    "openSecuritySettings" -> {
+                        startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(null)
+                    }
                     "getFreeBytes" -> result.success(android.os.StatFs(filesDir.path).availableBytes)
                     "mediaCommand" -> {
                         val c = activeController()

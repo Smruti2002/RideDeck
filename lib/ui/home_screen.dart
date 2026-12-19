@@ -9,7 +9,12 @@ import '../services/map/trip_pack_manager.dart';
 import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
 import '../state/places_state.dart';
+import '../state/garage_state.dart';
+import '../state/ride_state.dart';
 import 'dashboard_screen.dart';
+import 'garage_screen.dart';
+import 'ride_actions.dart';
+import 'rides_screen.dart';
 import 'route_preview_screen.dart';
 import 'search_screen.dart';
 import 'theme.dart';
@@ -32,13 +37,8 @@ class HomeScreen extends StatelessWidget {
     context,
   ).push(MaterialPageRoute<void>(builder: (_) => const SearchScreen()));
 
-  static void justRide(BuildContext context) {
-    final s = context.read<DashboardState>();
-    s.enterRidingView();
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const DashboardScreen()));
-  }
+  static Future<void> justRide(BuildContext context) =>
+      RideActions.justRide(context);
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +47,10 @@ class HomeScreen extends StatelessWidget {
     final nav = context.watch<NavigationController>();
     final packs = context.watch<TripPackManager>();
     final s = context.watch<DashboardState>();
+    final rides = context.watch<RideController>();
+    final garage = context.watch<GarageState>();
     final home = places.homePlace, work = places.workPlace;
+    final due = garage.dueReminders;
 
     Widget savedChip(String label, IconData icon, Place? p, String key) =>
         PillButton(
@@ -172,6 +175,89 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (s.screenLockHint) ...[
+              const SizedBox(height: 12),
+              _ResumeCard(
+                key: const ValueKey('screen-lock-hint'),
+                title: 'This phone has no screen lock',
+                text:
+                    'Anyone who picks it up can see your rides and Home. Set a '
+                    'screen lock, or an app PIN for ride history in Settings.',
+                yes: 'Set screen lock',
+                no: 'Not now',
+                onYes: () {
+                  s.bridge.openSecuritySettings();
+                  s.dismissScreenLockHint();
+                },
+                onNo: s.dismissScreenLockHint,
+              ),
+            ],
+            if (rides.resumable != null && !rides.active) ...[
+              const SizedBox(height: 12),
+              _ResumeCard(
+                key: const ValueKey('resume-ride'),
+                title: 'Tap to resume your ride',
+                text:
+                    'RideDeck was closed during a ride (${km(rides.resumable!.stats.distanceM)} km so far).',
+                yes: 'Resume',
+                no: 'Save as is',
+                onYes: () async {
+                  await rides.resumeUnfinished();
+                  if (context.mounted) await justRide(context);
+                },
+                onNo: rides.closeUnfinished,
+              ),
+            ],
+            if (rides.active && !nav.riding) ...[
+              const SizedBox(height: 12),
+              _ResumeCard(
+                key: const ValueKey('ride-recording'),
+                title: rides.paused ? 'Ride paused' : 'Ride recording',
+                text:
+                    '${km(rides.stats!.distanceM)} km · ${span(rides.stats!.totalS)}',
+                yes: 'Back to ride',
+                no: 'End ride',
+                onYes: () => justRide(context),
+                onNo: () => RideActions.end(context),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _HomeButton(
+                    key: const ValueKey('open-rides'),
+                    icon: Icons.history,
+                    label: 'Rides',
+                    onTap: () => RideHistoryScreen.open(context),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _HomeButton(
+                    key: const ValueKey('open-garage'),
+                    icon: due.isEmpty
+                        ? Icons.local_gas_station_outlined
+                        : Icons.warning_amber,
+                    label: due.isEmpty ? 'Bike and fuel' : 'Service due',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const GarageScreen(),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (garage.parking != null && !rides.active) ...[
+              const SizedBox(height: 8),
+              CardBox(
+                child: ParkingRow(
+                  spot: garage.parking!,
+                  here: s.lastFix?.point,
+                ),
+              ),
+            ],
             if (nav.riding) ...[
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -356,6 +442,126 @@ class _TripRow extends StatelessWidget {
               child: const Text('Delete'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A card with a question and two big buttons (resume a ride, recording).
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({
+    super.key,
+    required this.title,
+    required this.text,
+    required this.yes,
+    required this.no,
+    required this.onYes,
+    required this.onNo,
+  });
+  final String title, text, yes, no;
+  final VoidCallback onYes, onNo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = RideColors.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.alert,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF201A17),
+            ),
+          ),
+          Text(
+            text,
+            style: const TextStyle(fontSize: 15, color: Color(0xFF201A17)),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                    backgroundColor: const Color(0xFF201A17),
+                  ),
+                  onPressed: onYes,
+                  child: Text(yes, style: const TextStyle(fontSize: 17)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                    foregroundColor: const Color(0xFF201A17),
+                  ),
+                  onPressed: onNo,
+                  child: Text(no, style: const TextStyle(fontSize: 17)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width rounded button with an icon (Rides, Bike and fuel).
+class _HomeButton extends StatelessWidget {
+  const _HomeButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = RideColors.of(context);
+    return Material(
+      color: c.card,
+      elevation: 1,
+      shadowColor: Colors.black26,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Container(
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: [
+              Icon(icon, size: 22, color: c.ink),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: c.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
