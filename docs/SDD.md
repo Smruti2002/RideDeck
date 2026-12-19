@@ -33,7 +33,7 @@ Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app 
 1. **Glance and gloves first.** Every riding screen works at arm's length, with tiles at least 25% of the screen and no small buttons.
 2. **Solo never needs our servers.** Dashboard, map with downloaded areas, recording, check-in timer and crash SMS work with no account and no backend.
 3. **Group is built on solo.** The group map is the solo map with more dots; the shared route is the solo route; the roll call is the check-in timer.
-4. **Private by default.** Nothing about a rider leaves the phone unless they turned on a feature that needs it, for this ride.
+4. **Private by default.** Nothing about a rider leaves the phone unless they turned on a feature that needs it, for this ride. Every feature that tells family or contacts anything (check-in texts, crash and SOS texts, the family live link) is optional and off until the rider sets it up.
 5. **Free core.** Everything in this document's first four milestones is free to riders.
 
 ## Users and key scenarios
@@ -45,7 +45,7 @@ Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app 
 | Solo tourer | Manali to Leh | Downloads an offline trip pack, gets warned that the next pump is 340 km away and beyond range, crash SOS works by SMS where there's no data |
 | Group ride leader | Sunday ride with 8 friends | Creates a room, approves each rider who asks to join, plans and shares the route, sees everyone live, gets gap alerts, sees who reached home |
 | Group member | Joins from their normal phone | Scans the code, waits for approval, appears on the map, gets alerts and quick messages, can snooze alerts, leaves with one tap |
-| Rider's family | Wants to know they're safe | Gets an SMS if the check-in timer runs out or a crash is detected; can open a live link the rider chose to share for this ride |
+| Rider's family (only if the rider opts in) | Wants to know they're safe | Only if the rider has added them as a contact and turned the feature on: gets an SMS if the check-in timer runs out or a crash is detected, and can open a live link the rider chose to share for one ride. Without that, family hears nothing from the app. |
 | Any rider | After a ride | Ride summary, map replay, shareable ride card, optional AI analysis and suggestions for next time |
 | Any rider | Crash or breakdown | Crash detection or SOS texts emergency contacts with the location and alerts the group; emergency screen shows 112, nearest hospital and mechanic |
 
@@ -137,7 +137,7 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 
 ### Solo safety and range kit (M2b, no backend)
 
-These five come right after ride capture because a solo rider's biggest worry is that nobody knows when something goes wrong, often where there's no data signal. They use SMS and the phone alone.
+Every feature here that contacts someone else (check-in timer, crash and SOS texts, family live link) is optional: off until the rider adds contacts and turns it on, and each can be switched off on its own. The fuel range, emergency screen and rest stops work with no setup. These come right after ride capture because a solo rider's biggest worry is that nobody knows when something goes wrong, often where there's no data signal. They use SMS and the phone alone.
 
 - **Home-safe check-in timer.** When a ride starts with a destination, the app sets an expected arrival (ETA plus a buffer the rider picks, 30 minutes by default). If the rider hasn't ended or extended the ride by then, the app asks loudly for 2 minutes, then texts the chosen contacts: "Rahul hasn't checked in from his ride. Last location: [map link], 14:32." Ending the ride at the destination sends nothing (or an optional "reached safely" text).
 - **Crash detection and SOS by SMS.** A hard impact plus a sudden stop starts a loud 30-second countdown with a huge Cancel button. With no answer, the app texts emergency contacts the location and a map link, repeats the location every 5 minutes for 30 minutes, and keeps the screen on with the emergency screen. A manual SOS is a 3-second hold on the SOS tile. In a group ride the same alert also goes to the group (M4).
@@ -146,7 +146,7 @@ These five come right after ride capture because a solo rider's biggest worry is
 - **Break reminders.** After about 2 hours of riding without a stop, suggests a break and points to the next good rest stop along the route (see Rest stops).
 - **Rest stops on the route.** The trip pack saves fuel pumps and a short list of good rest stops along the route: larger restaurants, highway food plazas and pumps with clean washrooms, so every rider, including women riders, knows where the next decent washroom is. Each stop shows distance ahead, washroom status and rider ratings. Details under Key algorithms > Rest stops.
 
-**Later in the kit:** the **family live link** (M3), a web page family opens without the app, showing position and nearest place for this ride only, ending with the ride; and the places layer of the **offline trip pack** (M2b): pumps, hospitals, police and mechanics along the route, saved with the map the pack already holds from M1b.
+**Later in the kit:** the **family live link** (M3, optional, created by the rider for one ride at a time), a web page family opens without the app, showing position and nearest place for this ride only, ending with the ride; and the places layer of the **offline trip pack** (M2b): pumps, hospitals, police and mechanics along the route, saved with the map the pack already holds from M1b.
 
 ### Group rides (M3 and M4)
 
@@ -371,7 +371,7 @@ The pack keeps all fuel pumps and the best one or two rest stops in every 30 to 
 
 **Home-safe check-in timer**
 
-1. Starts when a ride starts with a destination and the timer is on (default on for solo rides with a destination, off otherwise).
+1. Optional and off until the rider adds at least one contact and turns it on in Settings. Once on, it starts when a ride starts with a destination; the rider can choose "always for solo rides with a destination" or "ask each ride", and skip it for any single ride from the Start screen.
 2. Deadline = start + route ETA + buffer (30 minutes by default). Long stops push the deadline back by their length, so a lunch break doesn't trigger it.
 3. Ending the ride within 300 m of the destination, or tapping "I'm safe", stops it. The rider can extend by 15, 30 or 60 minutes from the dashboard.
 4. At the deadline: a loud alarm and a full-screen "Are you OK?" for 2 minutes. No answer: SMS to the chosen contacts with the last known location and time. If the phone is off or dead, nothing can be sent, so the app tells riders this at setup; the family live link (M3) adds a server-side check for that case.
