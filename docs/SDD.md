@@ -1,6 +1,6 @@
 # RideDeck: product and software design document
 
-Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app map, solo safety and range kit, group rides, security, scale and data
+Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app map, solo safety and range kit, group rides, security, scale, data and the riding screen
 
 ## Product summary
 
@@ -30,7 +30,7 @@ Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app 
 
 **Product principles**
 
-1. **Glance and gloves first.** Every riding screen works at arm's length, with tiles at least 25% of the screen and no small buttons.
+1. **Glance and gloves first.** Every riding screen works at arm's length. The dashboard keeps tiles of at least 25% of the screen; the map screen keeps every target at least 52 px with 8 px between them, and shows no more than six controls.
 2. **Solo never needs our servers.** Dashboard, map with downloaded areas, recording, check-in timer and crash SMS work with no account and no backend.
 3. **Group is built on solo.** The group map is the solo map with more dots; the shared route is the solo route; the roll call is the check-in timer.
 4. **Private by default.** Nothing about a rider leaves the phone unless they turned on a feature that needs it, for this ride. Every feature that tells family or contacts anything (check-in texts, crash and SOS texts, the family live link) is optional and off until the rider sets it up.
@@ -58,6 +58,7 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Dashboard | Glove tiles: speed, clock, battery, music, call home, nearest fuel | Solo | M1 (done) | No |
 | Dashboard | GPS speedometer, analog gauge, trip meter, minimal riding view | Solo | M1 (done) | No |
 | Dashboard | Rain lock, day and night themes, keep screen on | Solo | M1 (done) | No |
+| Dashboard | Rain lock that keeps the map, next turn and speed visible; night theme at sunset and in tunnels | Solo | M1b | No |
 | Dashboard | Heat watchdog | Solo | M1 (done) | No |
 | Dashboard | Music controls for any player | Solo | M1 (done) | No |
 | Dashboard | Map tile with next turn; fuel range tile | Solo | M1b, M2b | No |
@@ -65,6 +66,10 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Map | Search with suggestions, saved and recent places | Solo | M1b | Proxy |
 | Map | Two-wheeler route preview with ETA and alternatives | Solo | M1b | Proxy |
 | Map | Riding with route line and next-turn banner | Solo | M1b | No |
+| Map | Riding screen: turn banner, alert slot, control panel, swipe-up ride sheet | Solo | M1b | No |
+| Map | One-tap fuel stop on the route, with undo | Solo | M1b (pump search), M2b (range) | No |
+| Map | One-tap food and washroom stop on the route, with undo | Solo | M2b | No |
+| Map | Speed-limit sign and lane hints where OpenStreetMap has them | Solo | M1b | No |
 | Map | Ask before rerouting | Solo | M1b | No |
 | Map | Route styles: Fastest, Fun (curvy), Simple (main roads, fewer turns) | Solo | M1b | Proxy |
 | Map | Offline area download | Solo | M1b | No |
@@ -109,7 +114,7 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 - Home screen of huge glove-sized tiles: speed, clock, battery, navigation, music, call home, nearest fuel. Layout switches between 2 and 4 columns with rotation.
 - GPS speedometer with an analog gauge, trip meter, and a minimal riding view.
 - Music controls for any player (Spotify, YT Music, local files) through Android's media session.
-- Rain lock: ignores wet-screen touches; hold the centre button for 2 seconds to unlock; volume buttons still work.
+- Rain lock: ignores wet-screen touches; hold the centre button for 2 seconds to unlock; volume buttons still work. From M1b it locks only the buttons: the map, next turn and speed stay fully visible and keep updating, and SOS still works by its 3-second hold.
 - Day and night themes, keep-screen-on while riding, heat watchdog (see Key algorithms).
 - Travel mode toggle: two-wheeler by default, car when switched, so the app also works as a car dashboard.
 - M1b adds a map tile with the next turn; M2b adds a fuel range tile.
@@ -124,6 +129,22 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 - "Open in Google Maps" stays as a secondary button for live traffic.
 - **Offline trip pack, downloaded before the ride.** When a route is planned, the app downloads the map for the whole route corridor before the ride starts, together with the route itself, its turn instructions and the alternatives. It does this automatically on Wi-Fi or with one tap on mobile data, and shows the size first. The ride's Start button shows "Map saved for offline" with a tick once it's done. If the rider starts before the download finishes, they get a warning that parts of the route won't show without a signal. From M2b the pack also holds pumps, hospitals, police and mechanics along the route.
 - Saved places, recent searches and every downloaded trip pack work offline. Searching for a new place needs a connection.
+
+### Riding screen (M1b)
+
+The screen a rider sees once they press Start on a route. Mockups: [RideDeck riding screen with map](https://claude.ai/artifact/1LHBqD7APDzsXd3Fkn59mP). Portrait and landscape use the same zones; in landscape the turn banner and speed sit in a left column, the map in the middle and the buttons in a right column.
+
+- **Turn banner (top).** Arrow, distance, road name, a bar that empties as the turn gets closer, and the turn after it ("then right in 120 m"). This is the only thing a rider should need to read at speed. Lane hints ("Keep left for flyover", "Take the service road") from OpenStreetMap `turn:lanes` where the data has them.
+- **Map (middle).** Heading-up, the bike low on the screen so more road ahead shows, auto-zoom by speed (closer in towns, further out on highways) and before each turn. Pins only for things the rider can act on: the pump the Fuel button points to, the food stop, group riders. Map gestures are off above 10 km/h so a wet glove can't pan it away; after a pan while stopped, it re-centres by itself after 8 seconds.
+- **Status chips (under the banner).** GPS quality, offline map saved, battery and charging, check-in deadline ("Home by 11:15"), and the group count in a group ride. A heat chip appears only at Warm and above.
+- **Alert slot (under the banner).** One alert at a time, by priority: crash countdown, SOS, group gap, off route ("New route?"), fuel range, heat, break reminder. Every alert has two buttons at least 60 px tall. Alerts are also spoken through the helmet.
+- **Control panel (bottom).** Speed with the speed-limit sign (from OpenStreetMap `maxspeed` where present; shown only, no warning sound by default), arrival time and distance left, then Fuel, Food + WC, Music and Rain lock.
+- **SOS** stays on the map at all times; hold 3 seconds.
+- **Swipe up on the panel** for less-used actions: End ride, Call home, Extend check-in, Open in Google Maps, Settings. This keeps the riding view to six controls.
+- **Fuel button.** Shows its answer before it's tapped: pump name, distance, "on route" or "+N min", and range. One tap adds the pump as a stop; the tile turns orange and says "Tap to undo (6 s)". No list to read while riding; a long-press shows the next three options. How the pump is picked is under Key algorithms > Fuel range.
+- **Food + WC button.** Shows the next good rest stop with a **WC ✓** badge (confirmed) or **WC ?** (likely), its distance and the extra time. Same one tap to add, tap again to undo. How the stop is picked is under Key algorithms > Rest stops.
+- **Night theme** switches by itself at sunset and in tunnels, with the dark map style.
+- **Group ride** uses the same screen: rider dots on the map, the group count chip, and gap alerts in the alert slot with "Drop regroup pin" and "Snooze 10 min".
 
 ### Ride capture and history (M2)
 
@@ -347,7 +368,8 @@ The 4 g, 50 ms and timing values are starting points. Field tests (testing layer
 3. Range = fuel left × economy × 0.9 (a 10% safety margin for hills, traffic and a heavy load).
 4. On a route, pumps within 500 m of the line are taken from OpenStreetMap (`amenity=fuel`), saved with the route for offline use.
 5. Warn when the next pump beyond the nearest one is out of range: "Next pump after Tandi is 340 km away; range about 210 km. Fill up at Tandi (12 km)." Warn again at 50 km of range left, and show the nearest pump at all times on the fuel tile.
-6. OSM pump coverage on remote routes is checked before we promise this warning there; the app shows "pump data may be incomplete" where pumps are sparse.
+6. **Fuel button pick.** Pumps ahead along the route within a detour budget (default 2 km or 5 minutes extra, whichever is smaller), ranked by added time, not straight-line distance. Pumps behind the rider are never picked. With no route, the nearest pump ahead in the direction of travel, by road. The tile turns amber below 50 km of range and red when the next pump is beyond range.
+7. OSM pump coverage on remote routes is checked before we promise this warning there; the app shows "pump data may be incomplete" where pumps are sparse.
 
 **Rest stops**
 
@@ -366,6 +388,8 @@ OpenStreetMap has no restaurant size or ratings, and Google's ratings can't be s
 | Tagged `toilets=no` | dropped |
 
 The pack keeps all fuel pumps and the best one or two rest stops in every 30 to 40 km stretch, so there is always a "next decent stop" ahead. Where nothing scores well, the app says "no confirmed washroom for the next 60 km" instead of guessing.
+
+*Food + WC button (M2b).* Offers only stops with a washroom that is confirmed (rider ratings, `toilets=yes` or a public toilet within 100 m) or likely (service area, a known brand, or a large building), within a 5 minute detour, ranked by score and then by added time. Where nothing qualifies, the tile says "No confirmed WC for 60 km" and offers the nearest pump with toilets instead.
 
 *Stage 2, rider ratings (M3).* After a stop of 10 minutes or more, the app asks one optional question card: "Washroom: clean, OK, bad, none", with two quick ticks for "women-friendly" and "safe bike parking". Ratings need a backend, so they start with Firebase in M3. A stop shows a "clean washroom" or "women-friendly" badge only after at least 3 different riders agree in the last 6 months, and ratings never show who gave them. Ratings outrank the OpenStreetMap score once a stop has them. This is also the start of the community stop ratings and, with separate consent, the restaurant insights.
 
@@ -650,6 +674,7 @@ Every milestone passes these layers in order. Nothing goes on a real road until 
 | 3b. Load test | Realtime Database, search and routing servers at scale | 1,000 fake riders in 125 rooms for 30 minutes; servers at 3 times peak | 95th-percentile live update delay under 2 s; no errors |
 | 4. Bench device tests | Battery drain, heat, background survival | realme 6 Pro plus one other Android phone, screen on for 2 hours, charging and not | App survives 2 hours in the background; heat watchdog steps in |
 | 5. Solo field tests | Dashboard, rain lock, recording, stops, route styles, fuel range | About 10 real commutes and one long ride | Distance within 3% of the bike's odometer; no missed stops |
+| 5b. Glance and glove tests | Riding screen in sun, at night and in rain | Riders read the screen at arm's length; every control used with winter riding gloves on a wet phone | Next turn and speed read in under 1 second; no missed or wrong taps |
 | 6. Group field tests | Live map, gap alerts, quick messages | 3 riders first, then 8 to 10, with planned gaps | Everyone gets each alert; no alert storms |
 | 7. Crash detection and safety kit | False triggers and real triggers; check-in and SOS texts | Pothole and rough-road rides; phone dropped onto a cushion at speed-like readings. Never staged crashes. | No false triggers in 10 rides; every drop test triggers; SOS and check-in texts arrive with a correct map link, also after a no-signal stretch |
 | 8. Closed beta | Everything, by real riders | Your riding group, 12 or more testers for 14 days | No crash or data-loss bugs open |
