@@ -7,6 +7,7 @@
 //   GET  /reverse?lat=&lng=
 //   GET  /nearby?kind=fuel|hospital|food&lat=&lng=
 //   POST /route  {from, to, via, heading, profile, styles}
+//   POST /corridor {shape}  places along a route (Overpass, OpenStreetMap)
 
 import { initializeApp } from "firebase-admin/app";
 import { getAppCheck } from "firebase-admin/app-check";
@@ -22,6 +23,10 @@ const VALHALLA_URL = defineString("VALHALLA_URL", {
   default: "https://api.stadiamaps.com",
   description: "Valhalla server (Stadia Maps, Geoapify or self-hosted)",
 });
+const OVERPASS_URL = defineString("OVERPASS_URL", {
+  default: "https://overpass-api.de/api/interpreter",
+  description: "Overpass API for places along a route",
+});
 const VALHALLA_SUFFIX = defineString("VALHALLA_SUFFIX", {
   default: "/v1",
   description: '"/v1" for Stadia Maps, empty for a plain Valhalla server',
@@ -34,6 +39,7 @@ function getProxy(): Proxy {
     valhallaKey: VALHALLA_KEY.value(),
     valhallaUrl: VALHALLA_URL.value(),
     valhallaSuffix: VALHALLA_SUFFIX.value(),
+    overpassUrl: OVERPASS_URL.value(),
     fetch: (url, init) => fetch(url, init),
   });
   return proxy;
@@ -51,7 +57,8 @@ export const ridedeckApi = onRequest(
     // No browser ever calls this; the app is not a web page.
     cors: false,
     memory: "256MiB",
-    timeoutSeconds: 30,
+    // The corridor query on a long route can take Overpass a minute.
+    timeoutSeconds: 120,
     maxInstances: 5,
     concurrency: 40,
   },

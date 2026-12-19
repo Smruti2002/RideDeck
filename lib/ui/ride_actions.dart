@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
 import '../state/ride_state.dart';
+import '../state/safety_state.dart';
 import 'dashboard_screen.dart';
 import 'rides_screen.dart';
 
@@ -31,8 +32,36 @@ class RideActions {
     nav.end();
     s.setRainLock(false);
     s.exitRidingView();
+    final safety = context.read<SafetyController>();
+    final at = s.lastFix?.point;
     final r = await rides.end();
+    final stillTiming = await safety.onRideEnded(at);
     navigator.popUntil((route) => route.isFirst);
+    if (stillTiming && navigator.mounted) {
+      final stop = await showDialog<bool>(
+        context: navigator.context,
+        builder: (d) => AlertDialog(
+          key: const ValueKey('checkin-stop-ask'),
+          title: const Text('Stop the home-safe timer?'),
+          content: Text(
+            "You ended the ride before ${safety.checkIn?.destinationName ?? 'the destination'}. "
+            'If you keep it, your contacts get a text if you are not there in time.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Keep it'),
+            ),
+            FilledButton(
+              key: const ValueKey('checkin-stop-yes'),
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text("I'm safe, stop it"),
+            ),
+          ],
+        ),
+      );
+      if (stop ?? false) await safety.imSafe();
+    }
     if (r != null && r.stats.distanceM > 50) {
       await navigator.push(
         MaterialPageRoute<void>(

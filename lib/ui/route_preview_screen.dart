@@ -10,6 +10,7 @@ import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
 import '../state/places_state.dart';
 import '../state/ride_state.dart';
+import '../state/safety_state.dart';
 import 'dashboard_screen.dart';
 import 'map/map_scene.dart';
 import 'map/maplibre_map_view.dart' show boundsOfRoutes;
@@ -51,7 +52,52 @@ class RoutePreviewScreen extends StatelessWidget {
       );
       if (go != true || !context.mounted) return;
     }
+    final safety = context.read<SafetyController>();
+    final trip = nav.trip;
+    var checkIn = safety.canCheckIn && trip != null;
+    if (checkIn && safety.checkInMode == CheckInMode.ask) {
+      final by = DashboardScreen.hhmm(
+        DateTime.now().add(
+          Duration(
+            seconds: trip.route.durationS.round(),
+            minutes: safety.bufferMin,
+          ),
+        ),
+      );
+      checkIn =
+          await showDialog<bool>(
+            context: context,
+            builder: (d) => AlertDialog(
+              key: const ValueKey('checkin-start-ask'),
+              title: const Text('Start the home-safe timer?'),
+              content: Text(
+                'If you are not at ${trip.destination.name} by $by, '
+                'RideDeck asks if you are OK, then texts your contacts.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(d, false),
+                  child: const Text('Not this ride'),
+                ),
+                FilledButton(
+                  key: const ValueKey('checkin-start-yes'),
+                  onPressed: () => Navigator.pop(d, true),
+                  child: const Text('Start timer'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+      if (!context.mounted) return;
+    }
     nav.start();
+    if (checkIn && trip != null) {
+      safety.startCheckIn(
+        destinationName: trip.destination.name,
+        destination: trip.destination.point,
+        etaS: trip.route.durationS,
+      );
+    }
     final rides = context.read<RideController>();
     if (!rides.active) {
       await rides.start(

@@ -6,7 +6,11 @@ import {
   ProxyRequest,
   RateLimiter,
   TtlCache,
+  corridorPlaces,
   costingOptions,
+  osmKind,
+  overpassQuery,
+  simplifyLine,
   decodePolyline,
   encodePolyline,
   mergedShape,
@@ -15,7 +19,7 @@ import {
   speedLimitSpans,
 } from "../proxy";
 
-type Call = { url: URL; body?: Record<string, unknown> };
+type Call = { url: URL; body?: Record<string, unknown>; form?: string };
 
 function fakeFetch(
   respond: (c: Call) => { status?: number; json: unknown },
@@ -24,7 +28,8 @@ function fakeFetch(
   const fetch: FetchLike = async (url, init) => {
     const c: Call = {
       url: new URL(url),
-      body: init?.body ? JSON.parse(init.body) : undefined,
+      body: init?.body?.startsWith("{") ? JSON.parse(init.body) : undefined,
+      form: init?.body?.startsWith("data=") ? init.body : undefined,
     };
     calls.push(c);
     const r = respond(c);
@@ -404,5 +409,102 @@ describe("shapes and limits", () => {
         [7, 9, 80],
       ],
     );
+  });
+});
+
+describe("corridor (places along a route)", () => {
+  const line = encodePolyline([
+    [12.97, 77.64],
+    [12.99, 77.65],
+    [13.05, 77.66],
+  ]);
+
+  it("asks Overpass for every kind within 2 km and keeps only used tags", async () => {
+    const { p, calls } = proxyWith(() => ({
+      json: {
+        elements: [
+          {
+            type: "node",
+            id: 1,
+            lat: 12.98,
+            lon: 77.645,
+            tags: { amenity: "fuel", name: "HP Hennur", brand: "HP", toilets: "yes", "addr:street": "x" },
+          },
+          {
+            type: "way",
+            id: 2,
+            center: { lat: 13.0, lon: 77.65 },
+            bounds: { minlat: 13.0, minlon: 77.65, maxlat: 13.0003, maxlon: 77.6003 + 0.05 },
+            tags: { highway: "services", name: "Food plaza" },
+          },
+          { type: "node", id: 3, lat: 13, lon: 77.6, tags: { amenity: "bench" } },
+        ],
+      },
+    }));
+    const r = await p.handle(req("corridor", {}, { shape: line }));
+    assert.equal(r.status, 200);
+    const places = (r.body as { places: Record<string, unknown>[] }).places;
+    assert.equal(places.length, 2);
+    assert.deepEqual(places[0], {
+      id: "n1",
+      kind: "fuel",
+      name: "HP Hennur",
+      lat: 12.98,
+      lng: 77.645,
+      tags: { amenity: "fuel", brand: "HP", toilets: "yes" },
+    });
+    assert.equal(places[1].kind, "services");
+    assert.ok((places[1].areaM2 as number) > 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url.host, "overpass-api.de");
+    assert.ok(decodeURIComponent(calls[0].form!).includes("around:2000"));
+    // A second call for the same route is served from the cache.
+    await p.handle(req("corridor", {}, { shape: line }));
+    assert.equal(calls.length, 1);
+  });
+
+  it("query covers pumps, food, toilets, hospitals, police, mechanics", () => {
+    const q = overpassQuery([
+      [12.97, 77.64],
+      [12.98, 77.65],
+    ]);
+    for (const k of ["fuel", "toilets", "hospital", "police", "services", "motorcycle_repair", "around:2000,12.97000,77.64000,12.98000,77.65000"]) {
+      assert.ok(q.includes(k), k);
+    }
+  });
+
+  it("maps OSM tags to kinds", () => {
+    assert.equal(osmKind({ amenity: "fuel" }), "fuel");
+    assert.equal(osmKind({ highway: "rest_area" }), "services");
+    assert.equal(osmKind({ amenity: "fast_food" }), "food");
+    assert.equal(osmKind({ amenity: "clinic", emergency: "yes" }), "hospital");
+    assert.equal(osmKind({ amenity: "clinic" }), null);
+    assert.equal(osmKind({ shop: "motorcycle_repair" }), "mechanic");
+    assert.equal(corridorPlaces([{ type: "node", id: 9, tags: { amenity: "fuel" } }]).length, 0);
+  });
+
+  it("simplifies long routes to at most 150 points", () => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < 5000; i++) {
+      pts.push([12 + i * 0.001, 77 + Math.sin(i / 30) * 0.01]);
+    }
+    const s = simplifyLine(pts, 150);
+    assert.ok(s.length <= 150 && s.length > 10);
+    assert.deepEqual(s[0], pts[0]);
+    assert.deepEqual(s[s.length - 1], pts[pts.length - 1]);
+  });
+
+  it("rejects a bad shape and GET", async () => {
+    const { p } = proxyWith(() => ({ json: {} }));
+    assert.equal((await p.handle(req("corridor", {}, { shape: 5 }))).status, 400);
+    assert.equal((await p.handle(req("corridor"))).status, 405);
+  });
+
+  it("nearby knows police and mechanics", async () => {
+    const { p, calls } = proxyWith(() => ({ json: { features: [] } }));
+    await p.handle(req("nearby", { kind: "police", lat: "12.9", lng: "77.6" }));
+    await p.handle(req("nearby", { kind: "mechanic", lat: "12.9", lng: "77.6" }));
+    assert.equal(calls[0].url.searchParams.get("categories"), "service.police");
+    assert.equal(calls[1].url.searchParams.get("categories"), "service.vehicle.repair");
   });
 });

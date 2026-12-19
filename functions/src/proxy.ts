@@ -19,6 +19,8 @@ export interface ProxyConfig {
   geoapifyKey: string;
   /** Valhalla base URL, e.g. https://api.stadiamaps.com or a self-hosted one. */
   valhallaUrl: string;
+  /** Overpass API for places along a route (trip pack, M2b). */
+  overpassUrl?: string;
   /** Sent as ?api_key=; empty for a self-hosted Valhalla. */
   valhallaKey: string;
   /** "/v1" for Stadia Maps, "" for a plain Valhalla server. */
@@ -152,6 +154,7 @@ export const DEFAULT_LIMITS: Record<string, number> = {
   reverse: 20,
   nearby: 20,
   route: 12,
+  corridor: 4,
 };
 
 // ---------------------------------------------------------------- search
@@ -193,6 +196,8 @@ export function placeFromGeoapify(r: GeoapifyResult): PlaceOut | null {
 const NEARBY_CATEGORIES: Record<string, string> = {
   fuel: "service.vehicle.fuel",
   hospital: "healthcare.hospital",
+  police: "service.police",
+  mechanic: "service.vehicle.repair",
   food: "catering.restaurant,catering.fast_food,catering.cafe",
 };
 
@@ -370,6 +375,7 @@ export function speedLimitSpans(edges: TraceEdge[]): [number, number, number][] 
 export class Proxy {
   private searchCache: TtlCache<unknown>;
   private routeCache: TtlCache<unknown>;
+  private corridorCache: TtlCache<unknown>;
   private limiter: RateLimiter;
   private now: () => number;
 
@@ -382,6 +388,7 @@ export class Proxy {
     // only, but keep them short so road changes show up.
     this.searchCache = new TtlCache(5000, 24 * 3600_000, this.now);
     this.routeCache = new TtlCache(500, 10 * 60_000, this.now);
+    this.corridorCache = new TtlCache(200, 24 * 3600_000, this.now);
     this.limiter = new RateLimiter(limits, 60_000, this.now);
   }
 
@@ -404,6 +411,9 @@ export class Proxy {
         case "route":
           if (req.method !== "POST") throw new HttpError(405, "use POST");
           return ok(await this.route(req.body));
+        case "corridor":
+          if (req.method !== "POST") throw new HttpError(405, "use POST");
+          return ok(await this.corridor(req.body));
         default:
           throw new HttpError(404, "unknown endpoint");
       }
@@ -521,6 +531,45 @@ export class Proxy {
     );
   }
 
+  /**
+   * Places within 2 km of a route, from OpenStreetMap through Overpass, for
+   * the offline trip pack (SDD, Fuel range and Rest stops): pumps, service
+   * areas, food, toilets, hospitals, police and mechanics. Only tags the app
+   * scores on are returned.
+   */
+  async corridor(body: unknown) {
+    if (!body || typeof body !== "object") throw new HttpError(400, "no body");
+    const b = body as Record<string, unknown>;
+    if (typeof b.shape !== "string" || b.shape.length > 400_000) {
+      throw new HttpError(400, "bad shape");
+    }
+    let pts: [number, number][];
+    try {
+      pts = decodePolyline(b.shape);
+    } catch {
+      throw new HttpError(400, "bad shape");
+    }
+    if (pts.length < 2) throw new HttpError(400, "bad shape");
+    for (const [lat, lng] of pts) {
+      num(lat, "lat", -90, 90);
+      num(lng, "lng", -180, 180);
+    }
+    const line = simplifyLine(pts, 150);
+    const key = `c:${hashKey(encodePolyline(line))}`;
+    return this.cached(this.corridorCache, key, async () => {
+      const url = this.cfg.overpassUrl ?? "https://overpass-api.de/api/interpreter";
+      const j = (await this.getJson(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "RideDeck/1.0 (+https://github.com/Smruti2002/RideDeck)",
+        },
+        body: `data=${encodeURIComponent(overpassQuery(line))}`,
+      })) as { elements?: OsmElement[] };
+      return { places: corridorPlaces(j.elements ?? []) };
+    });
+  }
+
   async route(body: unknown) {
     if (!body || typeof body !== "object") throw new HttpError(400, "no body");
     const b = body as Record<string, unknown>;
@@ -626,4 +675,152 @@ function places(rs: GeoapifyResult[]): PlaceOut[] {
 
 function ok(body: unknown): ProxyResponse {
   return { status: 200, body };
+}
+
+// ---------------------------------------------------------------- corridor
+
+export interface OsmElement {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  bounds?: { minlat: number; minlon: number; maxlat: number; maxlon: number };
+  tags?: Record<string, string>;
+}
+
+export interface CorridorPlace {
+  id: string;
+  kind: string;
+  name: string;
+  lat: number;
+  lng: number;
+  tags: Record<string, string>;
+  /** Rough footprint of a mapped building or area, m². */
+  areaM2?: number;
+}
+
+/** Tags the app's scoring uses (SDD, Rest stops); the rest are dropped. */
+const KEEP_TAGS = [
+  "amenity",
+  "highway",
+  "shop",
+  "brand",
+  "toilets",
+  "toilets:access",
+  "toilets:wheelchair",
+  "wheelchair",
+  "opening_hours",
+  "parking",
+  "building",
+  "phone",
+  "emergency",
+];
+
+export function osmKind(t: Record<string, string>): string | null {
+  const a = t.amenity, h = t.highway, sh = t.shop;
+  if (a === "fuel") return "fuel";
+  if (h === "services" || h === "rest_area") return "services";
+  if (a === "restaurant" || a === "food_court" || a === "fast_food") {
+    return "food";
+  }
+  if (a === "toilets") return "toilets";
+  if (a === "hospital" || (a === "clinic" && t.emergency === "yes")) {
+    return "hospital";
+  }
+  if (a === "police") return "police";
+  if (sh === "motorcycle_repair" || sh === "motorcycle" || sh === "car_repair") {
+    return "mechanic";
+  }
+  return null;
+}
+
+export function overpassQuery(line: [number, number][]): string {
+  const coords = line
+    .map(([lat, lng]) => `${lat.toFixed(5)},${lng.toFixed(5)}`)
+    .join(",");
+  const around = `(around:2000,${coords})`;
+  return (
+    "[out:json][timeout:90];(" +
+    `nwr${around}[amenity~"^(fuel|restaurant|food_court|fast_food|toilets|hospital|police)$"];` +
+    `nwr${around}[amenity=clinic][emergency=yes];` +
+    `nwr${around}[highway~"^(services|rest_area)$"];` +
+    `nwr${around}[shop~"^(motorcycle_repair|motorcycle|car_repair)$"];` +
+    ");out tags center bb;"
+  );
+}
+
+export function corridorPlaces(els: OsmElement[]): CorridorPlace[] {
+  const out: CorridorPlace[] = [];
+  for (const e of els) {
+    const t = e.tags ?? {};
+    const kind = osmKind(t);
+    const lat = e.lat ?? e.center?.lat;
+    const lng = e.lon ?? e.center?.lon;
+    if (!kind || typeof lat !== "number" || typeof lng !== "number") continue;
+    const tags: Record<string, string> = {};
+    for (const k of KEEP_TAGS) if (t[k] !== undefined) tags[k] = t[k];
+    const p: CorridorPlace = {
+      id: `${e.type[0]}${e.id}`,
+      kind,
+      name: t.name ?? t.brand ?? "",
+      lat,
+      lng,
+      tags,
+    };
+    if (e.bounds && e.type !== "node") {
+      const dLat = (e.bounds.maxlat - e.bounds.minlat) * 111_320;
+      const dLng =
+        (e.bounds.maxlon - e.bounds.minlon) *
+        111_320 *
+        Math.cos((lat * Math.PI) / 180);
+      // A bounding box overstates a footprint; about 60% is typical.
+      p.areaM2 = Math.round(dLat * dLng * 0.6);
+    }
+    out.push(p);
+  }
+  return out;
+}
+
+/** Douglas-Peucker to at most [max] points (for the Overpass query). */
+export function simplifyLine(
+  pts: [number, number][],
+  max: number,
+): [number, number][] {
+  if (pts.length <= max) return pts;
+  const dist = (p: [number, number], a: [number, number], b: [number, number]) => {
+    const k = Math.cos((p[0] * Math.PI) / 180);
+    const ax = (a[1] - p[1]) * k, ay = a[0] - p[0];
+    const bx = (b[1] - p[1]) * k, by = b[0] - p[0];
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 === 0 ? 0 : -(ax * dx + ay * dy) / l2;
+    t = Math.max(0, Math.min(1, t));
+    const x = ax + dx * t, y = ay + dy * t;
+    return Math.sqrt(x * x + y * y) * 111_320;
+  };
+  let tol = 20;
+  for (;;) {
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack: [number, number][] = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [i, j] = stack.pop()!;
+      let best = -1, bi = -1;
+      for (let k = i + 1; k < j; k++) {
+        const d = dist(pts[k], pts[i], pts[j]);
+        if (d > best) {
+          best = d;
+          bi = k;
+        }
+      }
+      if (bi >= 0 && best > tol) {
+        keep[bi] = 1;
+        stack.push([i, bi], [bi, j]);
+      }
+    }
+    const out = pts.filter((_, i) => keep[i]);
+    if (out.length <= max) return out;
+    tol *= 2;
+  }
 }

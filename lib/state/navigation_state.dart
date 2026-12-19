@@ -92,6 +92,11 @@ class NavigationController extends ChangeNotifier {
   GeoPoint? _fuelCheckedNear;
   static const fuelUndoWindow = Duration(seconds: 6);
 
+  // --- food + WC stop (M2b) ---
+  bool foodStopSet = false;
+  DateTime? foodUndoUntil;
+  PlannedRoute? _routeBeforeFood;
+
   PlannedRoute? get route => trip?.route;
   RouteFollower? get follower => _follower;
 
@@ -200,6 +205,9 @@ class NavigationController extends ChangeNotifier {
     fuelStopSet = false;
     fuelUndoUntil = null;
     _routeBeforeFuel = null;
+    foodStopSet = false;
+    foodUndoUntil = null;
+    _routeBeforeFood = null;
     _follower = RouteFollower(r);
     offRoute.reset();
     final f = lastFix;
@@ -246,6 +254,9 @@ class NavigationController extends ChangeNotifier {
     }
     if (fuelUndoUntil != null && f.time.isAfter(fuelUndoUntil!)) {
       fuelUndoUntil = null;
+    }
+    if (foodUndoUntil != null && f.time.isAfter(foodUndoUntil!)) {
+      foodUndoUntil = null;
     }
     _maybeRefreshFuel(f);
     notifyListeners();
@@ -405,6 +416,33 @@ class NavigationController extends ChangeNotifier {
     if (rerouteError != null) {
       fuelStopSet = false;
       fuelUndoUntil = null;
+      notifyListeners();
+    }
+  }
+
+  /// One tap on Food + WC: add the stop as a via point. Tap again within
+  /// 6 s to undo; after that a tap just clears the mark.
+  Future<void> toggleFoodStop(GeoPoint? stop) async {
+    final now = lastFix?.time ?? _clock();
+    if (foodStopSet) {
+      if (foodUndoUntil != null && now.isBefore(foodUndoUntil!)) {
+        final prev = _routeBeforeFood;
+        if (prev != null) _useRoute(prev);
+      }
+      foodStopSet = false;
+      foodUndoUntil = null;
+      notifyListeners();
+      return;
+    }
+    if (stop == null || !riding) return;
+    _routeBeforeFood = route;
+    foodStopSet = true;
+    foodUndoUntil = now.add(fuelUndoWindow);
+    notifyListeners();
+    await reroute(via: [stop]);
+    if (rerouteError != null) {
+      foodStopSet = false;
+      foodUndoUntil = null;
       notifyListeners();
     }
   }

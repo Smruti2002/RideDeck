@@ -43,15 +43,20 @@ class ProxyClient {
   Future<Map<String, dynamic>> get(String path, Map<String, String> query) =>
       _send('GET', path, query: query);
 
-  Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) =>
-      _send('POST', path, body: body);
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, dynamic> body, {
+    Duration? timeout,
+  }) => _send('POST', path, body: body, timeout: timeout);
 
   Future<Map<String, dynamic>> _send(
     String method,
     String path, {
     Map<String, String>? query,
     Map<String, dynamic>? body,
+    Duration? timeout,
   }) async {
+    final limit = timeout ?? this.timeout;
     if (!configured) throw const ProxyException(ProxyFailure.notConfigured);
     final base = Uri.parse(baseUrl);
     final uri = base.replace(
@@ -64,12 +69,12 @@ class ProxyClient {
     http.Response r;
     try {
       if (method == 'GET') {
-        r = await _http.get(uri, headers: headers).timeout(timeout);
+        r = await _http.get(uri, headers: headers).timeout(limit);
       } else {
         headers['Content-Type'] = 'application/json';
         r = await _http
             .post(uri, headers: headers, body: jsonEncode(body))
-            .timeout(timeout);
+            .timeout(limit);
       }
     } on SocketException catch (e) {
       throw ProxyException(ProxyFailure.offline, e.message);

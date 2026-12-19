@@ -12,6 +12,8 @@ Design: [docs/SDD.md](docs/SDD.md). Android first (min Android 10, tested on rea
 
 **M2 · Ride capture** is implemented: recording in a foreground service (screen off), stats, stop and traffic detection, history with map replay, destination mode, GPX export, fuel log with learned km/l, bike profile, service reminders, parking spot, Tap to resume after a kill, app PIN, no cloud backup. Details and tests: [docs/M2.md](docs/M2.md).
 
+**M2b · Solo safety and range kit** is implemented: home-safe check-in timer, crash detection and SOS by SMS (retried when there's no signal), manual SOS, emergency screen with medical ID, fuel range and next-pump warning, Food + WC stops, break reminders, places along the route saved with the trip pack. All texting is off until you add a contact. Details and tests: [docs/M2b.md](docs/M2b.md).
+
 The repo is public: never commit keys. App settings go in `env/*.json` (ignored; see `env/example.json`), provider keys in Firebase Secret Manager.
 
 ## Setup

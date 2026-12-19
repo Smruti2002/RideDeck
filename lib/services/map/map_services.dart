@@ -1,5 +1,7 @@
 import '../../core/geo.dart';
+import '../../core/nav/polyline.dart';
 import '../../core/nav/route.dart';
+import '../../core/safety/places.dart';
 import 'proxy_client.dart';
 
 /// Search through the proxy (Geoapify first; see SDD, Maps, search and
@@ -10,6 +12,10 @@ abstract class SearchService {
 
   /// Nearby places of a kind, e.g. fuel pumps.
   Future<List<Place>> nearby(PlaceKind kind, GeoPoint near);
+
+  /// Pumps, rest stops, hospitals, police and mechanics within 2 km of a
+  /// route, from OpenStreetMap (saved in the trip pack).
+  Future<List<CorridorPlace>> corridor(List<GeoPoint> shape);
 }
 
 abstract class RoutingService {
@@ -67,6 +73,17 @@ class ProxySearchService implements SearchService {
       'lng': near.lng.toStringAsFixed(3),
     });
     return _places(r, kind);
+  }
+
+  @override
+  Future<List<CorridorPlace>> corridor(List<GeoPoint> shape) async {
+    final r = await proxy.post('corridor', {
+      'shape': encodePolyline(shape),
+    }, timeout: const Duration(seconds: 100));
+    return [
+      for (final p in (r['places'] as List? ?? const []))
+        ?CorridorPlace.fromJson((p as Map).cast<String, dynamic>()),
+    ];
   }
 }
 

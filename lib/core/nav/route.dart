@@ -318,4 +318,4 @@ class Place {
   );
 }
 
-enum PlaceKind { place, fuel, food, hospital, pin }
+enum PlaceKind { place, fuel, food, hospital, police, mechanic, pin }

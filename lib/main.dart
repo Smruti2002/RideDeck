@@ -25,6 +25,9 @@ import 'state/garage_state.dart';
 import 'state/navigation_state.dart';
 import 'state/places_state.dart';
 import 'state/ride_state.dart';
+import 'state/safety_state.dart';
+import 'ui/safety_overlay.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 import 'ui/home_screen.dart';
 import 'ui/map/map_scene.dart';
 import 'ui/map/maplibre_map_view.dart';
@@ -137,7 +140,12 @@ class RideDeckRoot extends StatelessWidget {
     this.config = MapProviderConfig.defaults,
     this.home = const HomeScreen(),
     this.startDashboard = true,
+    this.accel,
   });
+
+  /// Accelerometer for crash detection (sensors_plus on the phone; a fake
+  /// in tests).
+  final Stream<AccelSample> Function()? accel;
 
   /// Start GPS, battery and sensors (off in widget tests).
   final bool startDashboard;
@@ -176,6 +184,7 @@ class RideDeckRoot extends StatelessWidget {
             network: network,
             config: config,
             freeBytes: dashboard.bridge.freeBytes,
+            corridor: search.corridor,
           )..load(),
         ),
         ChangeNotifierProvider<GarageState>(
@@ -222,6 +231,51 @@ class RideDeckRoot extends StatelessWidget {
                 ..lastFix = dashboard.lastFix
                 ..load(),
         ),
+        ChangeNotifierProvider<SafetyController>(
+          lazy: false,
+          create: (ctx) {
+            final rides = ctx.read<RideController>();
+            final nav = ctx.read<NavigationController>();
+            final packs = ctx.read<TripPackManager>();
+            final garage = ctx.read<GarageState>();
+            final safety = SafetyController(
+              store: rideStore,
+              bridge: dashboard.bridge,
+              fixes: dashboard.fixes,
+              accel: accel ?? (startDashboard ? phoneAccelerometer : null),
+              recording: () => rides.recording,
+              currentStopStart: () => rides.currentStop?.start,
+              ridingSinceStopS: () => rides.analyzer?.ridingSinceStopS ?? 0,
+              speak: dashboard.bridge.speak,
+              startTicker: startDashboard,
+            )..lastFix = dashboard.lastFix;
+            safety.load();
+            void sync() {
+              final trip = nav.trip;
+              final pack = trip == null ? null : packs.pack(trip.id);
+              final riding = nav.riding;
+              safety.updateRoute(
+                places: riding && pack != null && pack.placesSaved
+                    ? pack.places
+                    : null,
+                riderAlongM: riding ? nav.snapshot?.fix.alongM : null,
+                routeLengthM: riding ? nav.follower?.geometry.lengthM : null,
+                rangeKm: garage.rangeKm(
+                  rideKm: rides.active ? rides.stats!.distanceM / 1000 : 0,
+                ),
+              );
+            }
+
+            nav.addListener(sync);
+            packs.addListener(sync);
+            garage.addListener(sync);
+            rides.addListener(() {
+              safety.onRecordingChanged();
+              sync();
+            });
+            return safety;
+          },
+        ),
       ],
       child: RideDeckApp(home: home),
     );
@@ -242,6 +296,15 @@ class RideDeckApp extends StatelessWidget {
       theme: rideTheme(false),
       darkTheme: rideTheme(true),
       home: home,
+      // Crash countdown, "Are you OK?" and the emergency screen show over
+      // whatever screen is open.
+      builder: (context, child) => SafetyOverlay(child: child!),
     );
   }
 }
+
+/// 100 samples a second while crash detection is armed. Stamped with the
+/// wall clock, like the GPS speeds the detector compares them with.
+Stream<AccelSample> phoneAccelerometer() => accelerometerEventStream(
+  samplingPeriod: const Duration(milliseconds: 10),
+).map((e) => (t: DateTime.now(), x: e.x, y: e.y, z: e.z));
