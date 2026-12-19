@@ -1,6 +1,6 @@
 # Bike dashboard app: software design document
 
-Dec 14, 2026 · @Smruti · revised Dec 19, 2026: map, search and routing built into the app
+Dec 14, 2026 · @Smruti · revised Dec 19, 2026: map, search and routing built into the app; security and privacy section added
 
 ## Overview
 
@@ -61,7 +61,7 @@ Each phase ships something usable on its own. Solo features never depend on the 
 - "Open in Google Maps" stays as a secondary button for live traffic.
 - Offline: the visible area and the current route corridor are cached; the rider can download their city or a trip area ahead of time. Saved places and recent searches work offline; search and new routes need a connection.
 
-
+**Phase 2: Ride capture (no backend)**
 
 - Start, pause and end a ride. Background recording with a foreground service.
 - Per ride: distance, moving and stopped time, average and moving-average speed, max speed, elevation gain.
@@ -128,7 +128,7 @@ Full comparison and sources: [map-options.md](map-options.md).
 | Search | `suggest(text, near)`, `place(id)`, `reverse(lat, lng)` | Geoapify | Self-hosted Photon for India; Ola Maps for display only |
 | Routing | `route(from, to, via, profile)` | Valhalla on a hosted plan (Geoapify or Stadia) | Self-hosted Valhalla with an India extract |
 
-Provider URLs and keys come from remote config, not the app build, so a provider can be switched or blocked without an app update. Once Firebase arrives (Phase 3), search and routing calls move behind a thin Cloud Function proxy that hides keys and caches popular results.
+Provider URLs come from remote config, not the app build, so a provider can be switched or blocked without an app update; the app only accepts URLs on a built-in allow-list. Keys never ship in the app or in remote config (both can be read by anyone with the APK): from M1b, search and routing calls go through a thin proxy that holds the keys, checks App Check, rate-limits and caches popular results (see Security and privacy).
 
 **Search rules.** Suggestions start at 3 characters with a 300 ms pause, at most one request in flight, biased to the rider's location and India. Results are cached for the session. The public Nominatim server is never used for suggestions (its policy forbids it) and only for stop names through our cache at under 1 request a second.
 
@@ -205,11 +205,11 @@ Targets: **100** riders at once by the closed beta, **1,000** at once within a y
 
 **Group rooms.**
 
-- A room has a long random ID that can't be guessed, plus a 6-character join code (no look-alike characters such as 0 and O) that works only while the room is open. Join attempts are rate-limited.
-- Database security rules let only room members read the room, and let each rider write only their own live location. Two groups riding the same road share nothing.
+- A room has a long random ID that can't be guessed, plus a 6-character join code (no look-alike characters such as 0 and O) that works only while the room is open. A join is a request the leader approves. Join attempts are rate-limited per install and per room (see Security and privacy).
+- Database security rules let only room members read the room, and let each rider write only their own live location. Only a Cloud Function can add members. Two groups riding the same road share nothing.
 - A rider is in one room at a time; joining another room leaves the first. Their own ride recording keeps its ID whether they join or leave mid-ride, and the room keeps a reference to it for the replay.
 - Rooms hold at most 30 riders.
-- If the leader is offline for 5 minutes, leadership passes to the earliest-joined rider still online. The leader can also hand it over.
+- If the leader is offline for 5 minutes, leadership passes to a co-leader the leader picked; with none, the room runs without a leader and no new joins are approved until the leader returns. The leader can also hand it over.
 - Each live update carries a server timestamp; an update older than the one already shown is ignored, so late packets can't move a rider backwards.
 - One account on two phones: the latest phone takes over the rider's dot, and the other shows "riding on another device".
 - Each room stores the app's protocol version; a phone too old to understand the room is asked to update before joining.
@@ -271,6 +271,81 @@ This is a future step: the first priority is an app riders adopt without Google 
 
 **Phasing.** M2 stores stops and the consent record locally. The insights switch and upload arrive after the Reddit check-in, when there is a real buyer to test with.
 
+## Security and privacy
+
+RideDeck's most sensitive asset is a rider's **live location**, followed by their ride history (which shows where they live, work and stop). The main threats are not hackers breaking Firebase, but ordinary misuse: a stranger getting into a group ride through a shared code, someone using the app to follow a person, a leaked API key running up a bill, and personal data handled in a way the DPDP Act doesn't allow. This section ranks those risks and sets the fixes each milestone must ship with. The repository is public, so no key, service account file or secret may ever be committed.
+
+**Assets and who might go after them**
+
+| Asset | Why it matters | Likely attacker |
+| --- | --- | --- |
+| Live location of each rider in a room | Real-time position of a person, often a woman riding alone to or from a group ride | Stalker, ex-partner, someone who saw the join code on WhatsApp or Reddit |
+| Ride history, stops, saved places | Reveals home, work, routine | Stalker, thief who takes the handlebar phone |
+| Room codes and join links | Gate to everyone's live location | Anyone who sees the code; bots guessing codes |
+| Map, search, routing and AI keys | Paid quotas and bills | Anyone who unpacks the APK |
+| Firebase project and remote config | Controls every phone's provider URLs and data | Account takeover of the developer |
+| Insights data | Re-identification of riders | Buyer of insights, insider |
+
+**Risks ranked by severity**
+
+Severity combines how likely the risk is and how much harm it does to a rider. "Ships in" is the milestone that can't pass its gate without the fix.
+
+| # | Severity | Risk | Fix | Ships in |
+| --- | --- | --- | --- | --- |
+| 1 | Critical | **A stranger joins a group ride and watches everyone live.** Join codes and QR codes get forwarded, posted in WhatsApp groups and screenshotted. Anyone with the code joins anonymously and sees every rider's position. | Joining is a request, not an entry: a new rider shows as "waiting" until the leader (or a co-leader) taps Accept. Riders the leader invited by link from the room screen are accepted automatically only while the link is valid. Every member sees "X joined" and the member list with join time. The leader can remove a rider, which also bans that account from the room. The code stops working once the ride starts unless the leader reopens it, and the leader can make a new code at any time. | M3 |
+| 2 | Critical | **Database rules that look right but aren't.** "Only members can read the room" is meaningless if a phone can add itself as a member, or if rooms can be listed or searched by code. | Membership is written only by a Cloud Function that checks the code, the rate limit and the leader's approval. Phones can never write `members`. Room lookup by code happens only inside that function; phones can't list or query rooms. Membership is mirrored into the Realtime Database, because its rules can't read Firestore. Rules are tested in the Firebase emulator in layer 3 (see sketch below), including "non-member can't read", "member can't write another rider", and "removed rider loses access at once". | M3 |
+| 3 | Critical | **Live location keeps flowing, or lingers, after the rider thinks it stopped.** A rider ends their ride but the room is still open; their last point (often their home) sits in the database until the room closes 12 hours later. | Sharing stops the moment a rider ends their own ride, leaves the room or swipes the app away, and their live location node is deleted then, not when the room closes. While sharing, a persistent notification and an on-screen "Sharing live" badge are always visible. Sharing has a hard cap of 12 hours per room. **Privacy zones:** within 500 m of the rider's saved Home and Work, the group sees "near home" instead of a position, and no live point is written. The server keeps only the latest point per rider, never a track. | M3 |
+| 4 | High | **The app becomes a tracking tool.** An abusive partner or parent creates a "room", joins the victim's phone to it, and watches them. | No silent sharing, ever: joining needs the rider to act on their own phone, the notification can't be hidden, and sharing can't run without an active ride. No "always share with" or family-locator feature. Leaving is one tap and needs no one's permission. The Play listing and in-app notice say location is shared only during group rides. | M3 |
+| 5 | High | **Children's data and the DPDP Act.** The Act treats anyone under 18 as a child, needs verifiable parental consent before processing a child's data, and bars tracking and behavioural monitoring of children. 16 and 17-year-olds can legally ride gearless scooters under 50 cc, and pillions can be any age. The current design only blocks under-18s from insights sharing, but group live location and cloud backup are processing too. | Ask for date of birth (or an "I am 18 or older" check) before group rides, cloud backup, AI analysis or insights. Under 18: solo dashboard, map and on-phone recording only, which never leave the phone. No group rides, no backup, no SOS through our servers, until we decide whether verifiable parental consent is worth building. A lawyer confirms this before M3. | M3 |
+| 6 | High | **API keys in the app get copied.** Anything in the APK or in Firebase Remote Config can be read by anyone with the app: Remote Config is not a secret store. A copied Geoapify, Stadia, Ola or AI key can drain free quotas (breaking search for every rider) or run up a bill on a paid plan. | Bring a small proxy forward to M1b instead of waiting for Phase 3: search and routing go through one Cloud Function (or similar) that holds the keys, checks Firebase App Check, rate-limits per install, and caches results. The phone holds no provider key. OpenFreeMap tiles need no key. Each provider account gets a hard daily cap (not only a budget alert), separate keys for development and production, and keys are rotated if one ever lands in a commit or log. Google Maps stays a hand-off with no key. Secret scanning and push protection stay on for the repository. | M1b |
+| 7 | High | **Fake riders and spoofed positions.** With anonymous sign-in, a new identity is free, so rate limits per account do nothing. A mock-location app can place a "rider" anywhere, trigger fake gap alerts or a fake SOS, or two people can use the same display name to impersonate a friend. | Firebase App Check with Play Integrity is enforced on the Realtime Database, Firestore and Cloud Functions from day one, so only the real app on a real phone can connect. Join rate limits are per install (App Check token) and per room, not per account: 5 wrong codes lock that install out for 15 minutes; a room locks after 20 failed tries in an hour. Each rider gets a unique colour and a short tag (for example "Rahul · 4F") so duplicates stand out; riders signed in with Google show a tick. A rider with mock location on is shown to the group with a warning and doesn't count for gap alerts. SOS and regroup pushes are limited to one every 2 minutes per rider. | M3 |
+| 8 | High | **Leadership taken over by the wrong person.** Leadership passes to the earliest-joined online rider after 5 minutes, which could be a stranger or someone who joined early to wait. | Leadership passes only to a co-leader the leader picked. With no co-leader, the room keeps running without a leader (alerts still work) and no one can approve joins until the leader returns. | M3 |
+| 9 | Medium | **Search and routing calls leak location to third parties.** Every suggestion request sends the rider's position, and routes reveal start and end points to Geoapify, Stadia or Ola. Under the DPDP Act these providers are our processors. | The proxy strips every identifier (no rider ID, install ID or IP forwarded), rounds the location bias to about 1 km, and doesn't log full queries beyond 7 days. Providers are named in the privacy notice. A data processing agreement or equivalent terms are checked for each paid provider before launch. | M1b |
+| 10 | Medium | **Missing DPDP basics.** Notice, consent, a way to reach us, erasure and breach handling must work from day one, also for guests with no account. | One clear notice at first launch (English and Hindi) listing each purpose: group live location, cloud backup, AI analysis, insights. Each has its own switch, and saying no to one changes nothing else. A contact for privacy questions (a grievance contact) in Settings and on the Play listing. "Delete my data" in Settings works for anonymous riders too: it calls a Cloud Function that deletes their user, membership, backup and consent-linked records, and resets the anonymous ID. Retention: live points deleted when sharing stops; room and member records 30 days after the room closes; AI inputs not stored after the answer; backups until the rider deletes them. A breach runbook: who decides, what riders are told, report to the Data Protection Board within 72 hours. Emergency contacts are other people's personal data, so we store only name and number, only for SOS, and the rider is told so. | M3 |
+| 11 | Medium | **Insights could still identify a rider.** On a quiet rural stretch, 20 riders over a month can still be "the group that rides every Sunday from X", and cutting a fixed 500 m from each end leaves homes on long rural lanes visible. | Cut a random 500 to 1,000 m from each end, plus any point within 1 km of the rider's saved places. Report time bands of at least 2 hours and periods of at least a month. Keep the 20-rider minimum and also require 50 or more stops per cell. Never include speeds. Run a re-identification check (try to find one known test rider in the output) before the first sale. | Insights |
+| 12 | Medium | **The handlebar phone is stolen or lost.** A spare phone on the bars often has no screen lock and holds every ride, saved Home and Work and the home phone number. Android's own backup also copies app data to Google Drive by default. | Ask for a screen lock at first run when the phone has none, and offer an app PIN for history and saved places. Turn off Android auto-backup of the database and preferences (`allowBackup="false"` or data-extraction rules); the app's own backup is the only one. A signed-in rider can sign out other devices, which also stops their live sharing there. | M2 |
+| 13 | Medium | **Phone permissions wider than needed.** Background location brings a slower Play review and scares riders; notification access looks like "this app reads my messages". | Avoid `ACCESS_BACKGROUND_LOCATION` entirely: record with a foreground service of type `location` (`FOREGROUND_SERVICE_LOCATION` on Android 14+), started while the app is on screen. After the app is killed or the phone reboots, show "Tap to resume your ride" instead of restarting location in the background, which Android blocks without background permission. Notification access stays only for media controls: the listener stays empty (as today) and the permission screen says so. QR scanning uses Google's code scanner, so no camera permission. Microphone only when voice "I'm OK" or voice rooms are switched on. No SMS, contacts or call-log permissions; "Call home" uses the dialler. `POST_NOTIFICATIONS` is asked when a ride first starts. | M2 |
+| 14 | Medium | **Fake or tampered app builds.** Release builds are signed with the debug key today, and testers from Reddit may install APKs passed around in chats. | A real upload key kept off the repository, and Google Play App Signing. Testers install only from Play internal or closed testing, never sideloaded APKs. CI never publishes release builds as public artifacts. | Before the beta |
+| 15 | Medium | **Developer account takeover.** Whoever controls the Firebase console or Remote Config can point every phone's search traffic (with rider positions) at their own server. | Two-factor sign-in on the Google, Firebase, Play and provider accounts. Provider URLs from Remote Config must match an allow-list built into the app. Separate Firebase projects for development, staging (load tests) and production. No service account keys in the repo or on laptops; Cloud Functions use their built-in identity. | M1b |
+| 16 | Low | **Abuse through text spoken into helmets.** Display names and messages are read aloud. | Quick messages stay fixed presets, no free text. Display names are limited to 20 characters, filtered for slurs, and the leader can rename or remove a rider. | M4 |
+| 17 | Low | **AI analysis costs and data.** The AI proxy could be called in a loop, and ride data goes to the AI provider. | App Check and a per-rider daily limit on the proxy. Send only ride stats and stop times, never names, IDs or the first and last kilometre of a track. | M5 |
+| 18 | Low | **Join links hijacked by another app.** | Join links are verified Android App Links on our own https domain, carrying a short-lived signed token rather than the room ID. | M3 |
+
+**Realtime Database rules sketch** (live locations; members are mirrored here by the join function, which writes through the admin SDK and so bypasses these rules)
+
+```json
+{
+  "rules": {
+    "members": {
+      "$room": {
+        ".read": "auth != null && data.child(auth.uid).exists()",
+        ".write": false
+      }
+    },
+    "live": {
+      "$room": {
+        ".read": "auth != null && root.child('members').child($room).child(auth.uid).exists()",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('members').child($room).child($uid).exists()",
+          ".validate": "newData.hasChildren(['lat', 'lng', 't']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('t').val() === now"
+        }
+      }
+    }
+  }
+}
+```
+
+There is no rule at the top level, so nothing can be listed. `t` must be the server timestamp, so a phone can't send old or future times. Deleting your own node is always allowed while you are a member; when the function removes a member it also deletes their node. Firestore rules follow the same idea: `users/{uid}` and `backups/{uid}` only for that rider, rooms readable only by members, and no client queries on the `code` field.
+
+**Security tests** (added to the testing layers)
+
+| Layer | Test |
+| --- | --- |
+| 1. Unit | Privacy zone hides points near Home and Work; insights trimming; age gate blocks group features under 18 |
+| 3. Simulated group | Emulator rule tests: non-member read denied, writing another rider's node denied, removed rider loses access, room listing denied, stale timestamp rejected; join brute force locks out after 5 tries |
+| 4. Bench | No location is sent after ride end or app swipe (checked in network logs); APK contains no provider keys (`strings` scan in CI) |
+| 8. Closed beta | One tester tries to join a room from a forwarded code without approval, and to follow a rider after they end their ride |
+
 ## Backend and data model
 
 Firebase backs only the group, sync and AI features. Everything solo is stored on the phone in SQLite and works offline.
@@ -303,10 +378,10 @@ Cloud Functions need Firebase's pay-as-you-go plan, which still includes a free 
 | Insight cell | Insights project (separate) | segment or area, time band, rider count, stop count, average stop length; only cells with 20+ riders |
 | User | Firestore | id, display name, bike, emergency contacts |
 | Room | Firestore | code, leader, created, status, alert distances, shared route (planned route id) |
-| Member | Firestore | room, user, join time, snooze or mute state |
-| Live location | Realtime Database | room, user, lat, lng, speed, heading, time |
+| Member | Firestore, mirrored to Realtime Database for rules | room, user, join time, status (waiting, accepted, removed), role (leader, co-leader, rider), snooze or mute state |
+| Live location | Realtime Database | room, user, lat, lng, speed, heading, server time; latest point only, deleted when the rider stops sharing |
 
-Live locations are deleted when a room closes. Rooms close automatically 12 hours after the last activity.
+Each rider's live location is deleted when they stop sharing, and anything left is deleted when the room closes. Rooms close automatically 12 hours after the last activity, and room and member records are deleted 30 days later.
 
 ## Key algorithms
 
@@ -356,9 +431,9 @@ The 4 g, 50 ms and timing values are starting points. Field tests (testing layer
 | Milestone | Scope | Gate |
 | --- | --- | --- |
 | M1 · Dashboard (done) | Glove tiles, speed, Google Maps hand-off, music controls, rain lock, themes, heat watchdog | Unit and bench tests pass; a week of your own commutes |
-| M1b · In-app map | Map screen and dashboard map tile, search with suggestions, saved places, two-wheeler route preview with ETA, riding with route line and next-turn banner, off-route re-fetch, offline area download, Google Maps as optional button | Unit tests for the search debounce and off-route logic; 10 real trips where the next-turn banner is correct at every turn |
+| M1b · In-app map | Map screen and dashboard map tile, search with suggestions, saved places, two-wheeler route preview with ETA, riding with route line and next-turn banner, off-route re-fetch, offline area download, Google Maps as optional button, search and routing proxy with App Check and no keys in the app | Unit tests for the search debounce and off-route logic; 10 real trips where the next-turn banner is correct at every turn |
 | M2 · Ride capture and stats | Recording, stats, stop detection, replay, destination mode, GPX export, fuel log, service reminders | 10 rides, distance within 3% of the bike's odometer |
-| M3 · Backend and group rooms | Firebase setup, sign-in, rooms by code, QR or link, live group map, last seen | Simulated 10-rider group runs without errors; 1,000-rider load test passes (layer 3b) |
+| M3 · Backend and group rooms | Firebase setup, sign-in, rooms by code, QR or link, live group map, last seen | Simulated 10-rider group runs without errors; 1,000-rider load test passes (layer 3b); security rule tests and the join-approval test pass |
 | M4 · Gap alerts and group tools | Gap alerts, snooze and mute, leader's shared route, quick messages read aloud, regroup pin | Field tests with 3, then 8 to 10 riders pass |
 | M5 · Safety and AI | Crash detection, SOS, AI ride analysis and planning, rain-on-route alerts, voice turn-by-turn and rerouting | Crash tests pass; 12+ testers for 14 days in closed beta |
 | M6 · Voice (optional) | Group voice room over the internet, Spotify Jam shortcut | Go or no-go after the beta |
@@ -389,14 +464,16 @@ The closed beta also meets Google Play's testing rule for new developer accounts
 | --- | --- | --- |
 | realme and other Android skins kill background apps | Rides stop recording, group location freezes | Foreground service with a notification; first-run guide to turn off battery optimisation; tested in layer 4 |
 | Google Play restricts the SMS permission | Crash SMS can't be sent directly from the app | Send SOS through the backend with an SMS provider, or a push to the group first; decide before Phase 4 |
-| Background location needs Play review | Slower approval if publishing | Write the justification and demo video during beta |
+| Background location needs Play review | Slower approval if publishing | Avoid it: foreground service of type `location` started from the app, and "Tap to resume" after a restart (see Security and privacy) |
+| Map or AI keys copied from the app | Quotas drained, bills | No keys in the app; search, routing and AI through a proxy with App Check from M1b; hard daily caps per provider |
+| Under-18 riders and pillions | DPDP Act breach (parental consent, no tracking of children) | Age check before group rides, backup and AI; under-18 use stays on the phone |
 | No live traffic in open routing | Slower ETAs and worse routes in city traffic | Optional "Open in Google Maps" button; revisit Ola Maps or traffic-aware hosted plans later |
 | Indian addresses are thin in OpenStreetMap | Search misses house numbers, shops and new buildings | Test Ola Maps against Geoapify on 50 real searches from the riding group before M1b ships; providers are swappable |
 | Free map services change terms or go down | Search, routes or tiles stop working | Provider URLs in remote config; cached tiles and saved routes keep working; self-hosting path documented |
 | Map rendering heats the phone | Heat watchdog trips sooner | Lower frame rate and fewer label updates at Warm; map follows the watchdog levels |
 | Bluetooth tether and helmet headset share the radio | Dropouts or audio glitches | Test both together in layer 5; Wi-Fi hotspot as fallback |
 | Heat and an old battery on the spare phone | Shutdowns, swelling | Heat watchdog, sun visor, battery checks |
-| Live location is sensitive | Privacy complaints | Sharing only during a ride, auto-deleted when the room closes, clear on-screen indicator |
+| Live location is sensitive; a stranger or abuser follows a rider | Stalking, real harm, loss of trust | Leader approves every join, sharing stops and is deleted at ride end, privacy zones around Home and Work, App Check, rules tested in the emulator (see Security and privacy) |
 | Selling insights breaks rider trust or the DPDP Act | Fines, riders leave | Separate opt-in, never raw data, 20-rider minimum per cell, lawyer review before the first sale |
 | A provider's terms forbid storing its results | Insights built on data we can't use | Only OSM-based providers feed stored data; Ola and Google stay display-only |
 
@@ -409,4 +486,5 @@ The closed beta also meets Google Play's testing rule for new developer accounts
 - [ ] When to build voice turn-by-turn: after M1b field tests, by evaluating Ferrostar against our own guidance.
 - [ ] Default gap limits: are 1 km front and 1.5 km back right for your group?
 - [ ] Can someone join a group ride without an account, as a guest? Decided: yes, using an anonymous ID and a display name.
+- [ ] Under-18 riders: keep them to solo, on-phone features, or build verifiable parental consent? Recommended: solo only; a lawyer confirms before M3.
 - [ ] Which AI model and how much analysis per ride is free? Decided on the model: the cheapest small model (for example Claude Haiku 5.5), with the choice kept behind the backend so it can change without an app update. Free allowance and pricing are deferred until after the Reddit check-in.
