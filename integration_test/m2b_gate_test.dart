@@ -241,6 +241,12 @@ void main() {
     await planFixture(tester, g);
     await tester.tap(find.byKey(const ValueKey('start-ride')));
     await run(tester, const Duration(seconds: 2));
+    // The trip pack may still be saving: start anyway.
+    final anyway = find.text('Start anyway');
+    if (anyway.evaluate().isNotEmpty) {
+      await tester.tap(anyway);
+      await run(tester, const Duration(seconds: 2));
+    }
     expect(find.byType(RidingScreen), findsOneWidget);
     final s = read<SafetyController>(tester);
     expect(s.checkIn?.active, isTrue);
@@ -314,7 +320,7 @@ void main() {
       expect(s.restStops, isNotEmpty);
       final food = find.byKey(const ValueKey('food-button'));
       expect(
-        find.descendant(of: food, matching: find.textContaining('WC')),
+        find.descendant(of: food, matching: find.textContaining('WC ✓')),
         findsOneWidget,
       );
       gate('screenshot m2b_offline_food_wc');

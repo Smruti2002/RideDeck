@@ -259,8 +259,18 @@ class TripPackManager extends ChangeNotifier {
     return n;
   }
 
+  bool _disposed = false;
+
+  /// Downloads and place lookups finish after the screen that started them
+  /// may be gone; they must not notify a disposed manager.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _netSub?.cancel();
     super.dispose();
   }
