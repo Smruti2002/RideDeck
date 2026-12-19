@@ -69,7 +69,8 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Map | Route styles: Fastest, Fun (curvy), Simple (main roads, fewer turns) | Solo | M1b | Proxy |
 | Map | Offline area download | Solo | M1b | No |
 | Map | Offline trip pack: whole route corridor downloaded before the ride starts | Solo | M1b | No |
-| Map | Trip pack places: pumps, hospitals, police, mechanics along the route | Solo | M2b | No |
+| Map | Trip pack places: pumps, rest stops and restaurants with washrooms, hospitals, police, mechanics along the route | Solo | M2b | No |
+| Map | Rider ratings for stops: clean washroom, women-friendly, safe parking | Solo and group | M3 | Yes |
 | Map | Google Maps hand-off for live traffic | Solo | M1 (done) | No |
 | Ride capture | Start, pause, end; foreground recording | Solo | M2 | No |
 | Ride capture | Stats, stop and traffic-time detection, replay, history | Solo | M2 | No |
@@ -80,7 +81,7 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Safety | Crash detection and SOS by SMS, manual SOS | Solo | M2b | No |
 | Safety | Emergency screen: 112, nearest hospital, police, mechanic, medical ID | Solo | M2b | No |
 | Safety | Fuel range and next-pump warning | Solo | M2b | No |
-| Safety | Break reminders with nearby dhaba or chai stop | Solo | M2b | No |
+| Safety | Break reminders pointing to the next good rest stop | Solo | M2b | No |
 | Safety | Family live link (web page, no app needed) | Solo | M3 | Yes |
 | Group | Rooms by code, QR or link, leader approves each join | Group | M3 | Yes |
 | Group | Live group map, last seen | Group | M3 | Yes |
@@ -96,7 +97,7 @@ Every planned feature, where it belongs and what it needs. "Solo" features work 
 | Extras | Shareable ride card and journal | Solo and group | M5 | No |
 | Extras | Round-trip loop generator ("I have 2 hours") | Solo | Later | Proxy |
 | Extras | Lean angle and braking stats | Solo | Later | No |
-| Extras | Community routes and stop ratings | Group | Later | Yes |
+| Extras | Community routes | Group | Later | Yes |
 | Voice | Group voice room, Spotify Jam shortcut | Group | M6 (optional) | Yes |
 | Business | Aggregated insights for restaurants and hotels (separate consent) | n/a | Later | Yes |
 | Platform | iPhone version | n/a | After Android is stable | n/a |
@@ -142,7 +143,8 @@ These five come right after ride capture because a solo rider's biggest worry is
 - **Crash detection and SOS by SMS.** A hard impact plus a sudden stop starts a loud 30-second countdown with a huge Cancel button. With no answer, the app texts emergency contacts the location and a map link, repeats the location every 5 minutes for 30 minutes, and keeps the screen on with the emergency screen. A manual SOS is a 3-second hold on the SOS tile. In a group ride the same alert also goes to the group (M4).
 - **Emergency screen.** One tap to call 112, nearest hospital, police station and bike mechanic (from OpenStreetMap, saved in the trip pack for offline use), and a medical ID (blood group, allergies, emergency contact) readable by a bystander without unlocking.
 - **Fuel range and next-pump warning.** Range = (fuel left) × (km per litre learned from the fuel log). Fuel left starts from the last fill and drops with distance ridden. On a route, the app finds pumps along it from OpenStreetMap and warns early: "Next pump in 340 km; range about 210 km. Fill up at Tandi (12 km)." The fuel tile shows range in km.
-- **Break reminders.** After about 2 hours of riding without a stop, suggests a break and shows the nearest dhaba or chai stop along the route.
+- **Break reminders.** After about 2 hours of riding without a stop, suggests a break and points to the next good rest stop along the route (see Rest stops).
+- **Rest stops on the route.** The trip pack saves fuel pumps and a short list of good rest stops along the route: larger restaurants, highway food plazas and pumps with clean washrooms, so every rider, including women riders, knows where the next decent washroom is. Each stop shows distance ahead, washroom status and rider ratings. Details under Key algorithms > Rest stops.
 
 **Later in the kit:** the **family live link** (M3), a web page family opens without the app, showing position and nearest place for this ride only, ending with the ride; and the places layer of the **offline trip pack** (M2b): pumps, hospitals, police and mechanics along the route, saved with the map the pack already holds from M1b.
 
@@ -273,7 +275,7 @@ Provider URLs come from remote config, not the app build, so a provider can be s
 1. **Corridor:** the route line plus 3 km on each side (10 km at the start and end and around towns), at zoom levels 5 to 15. Zoom 15 shows lanes and turns clearly enough to ride by; closer zooms reuse zoom 15 data. Fun and Simple alternatives are added if the rider asks.
 2. **Size:** about 0.1 to 0.2 MB per km of route. A 30 km commute is about 5 MB, and Manali to Leh (about 480 km) is about 60 to 100 MB. These are estimates until we measure real packs.
 3. **Limits:** OpenFreeMap allows 3,000 tiles or 50 MB per download, so long routes are split into numbered parts that download one after another (Manali to Leh is about 2 to 3 parts). The app shows a single progress bar and resumes after a dropped connection.
-4. **Saved with it:** the route, every maneuver for the next-turn banner, the ETA, and (from M2b) pumps, hospitals, police and mechanics within 2 km of the route.
+4. **Saved with it:** the route, every maneuver for the next-turn banner, the ETA, and (from M2b) fuel pumps, rest stops (see Key algorithms > Rest stops), hospitals, police and mechanics within 2 km of the route.
 5. **Off the route with no signal:** the map still shows the area around the corridor, the planned line stays visible, and the app points back to the nearest point on the route. It can't work out a new route without a signal until routing runs on the phone (Valhalla can do this; planned with voice navigation in M5).
 6. **Storage:** packs stay until the rider deletes them, or for 30 days after the ride if they choose auto-clean. Settings shows each pack and its size, and the app warns before a download if less than 500 MB would be left free.
 7. **Group rides:** the leader's shared route comes with the same pack, and each member's phone downloads it when they join (M4).
@@ -346,6 +348,26 @@ The 4 g, 50 ms and timing values are starting points. Field tests (testing layer
 4. On a route, pumps within 500 m of the line are taken from OpenStreetMap (`amenity=fuel`), saved with the route for offline use.
 5. Warn when the next pump beyond the nearest one is out of range: "Next pump after Tandi is 340 km away; range about 210 km. Fill up at Tandi (12 km)." Warn again at 50 km of range left, and show the nearest pump at all times on the fuel tile.
 6. OSM pump coverage on remote routes is checked before we promise this warning there; the app shows "pump data may be incomplete" where pumps are sparse.
+
+**Rest stops**
+
+OpenStreetMap has no restaurant size or ratings, and Google's ratings can't be stored or reused under its terms. So rest stops are picked in two stages.
+
+*Stage 1, from OpenStreetMap (M2b).* Candidates within 2 km of the route: highway service areas and rest areas (`highway=services`, `highway=rest_area`), restaurants, food courts and fast food (`amenity=restaurant`, `food_court`, `fast_food`), fuel stations, and public toilets (`amenity=toilets`). Each gets a score:
+
+| Signal | Points |
+| --- | --- |
+| Highway service area or food plaza | +3 |
+| Tagged `toilets=yes`, or a public toilet within 100 m | +3 |
+| Toilet open to everyone (`toilets:access=yes`), or wheelchair-accessible toilet | +1 |
+| A known chain or brand (`brand` tag), which usually means a larger place with standard washrooms | +2 |
+| Building footprint over 300 m² or its own car park (a sign of a larger place) | +1 |
+| Opening hours known and open at the expected arrival time | +1, or dropped if known closed |
+| Tagged `toilets=no` | dropped |
+
+The pack keeps all fuel pumps and the best one or two rest stops in every 30 to 40 km stretch, so there is always a "next decent stop" ahead. Where nothing scores well, the app says "no confirmed washroom for the next 60 km" instead of guessing.
+
+*Stage 2, rider ratings (M3).* After a stop of 10 minutes or more, the app asks one optional question card: "Washroom: clean, OK, bad, none", with two quick ticks for "women-friendly" and "safe bike parking". Ratings need a backend, so they start with Firebase in M3. A stop shows a "clean washroom" or "women-friendly" badge only after at least 3 different riders agree in the last 6 months, and ratings never show who gave them. Ratings outrank the OpenStreetMap score once a stop has them. This is also the start of the community stop ratings and, with separate consent, the restaurant insights.
 
 **Home-safe check-in timer**
 
@@ -460,6 +482,8 @@ Cloud Functions need Firebase's pay-as-you-go plan, which still includes a free 
 | Saved place | Phone | id, label (Home, Work, custom), name, lat, lng, last used |
 | Planned route | Phone, Firestore when shared | id, from, to, via points, profile, encoded line, maneuvers, distance, duration |
 | Stop | Phone | ride id, lat, lng, start time, duration, place name |
+| Rest stop | Phone (in the trip pack) | OSM id, name, type, lat, lng, washroom status, score, distance along route |
+| Stop rating | Firestore (M3) | OSM id or place key, rater (hidden from other riders), washroom (clean, OK, bad, none), women-friendly, safe parking, time |
 | Fuel log | Phone | date, odometer, litres, cost, full tank (yes or no) |
 | Bike | Phone | id, name, type (motorcycle, scooter), tank litres, reserve litres, learned km per litre |
 | Emergency contact | Phone only | name, phone number, receives (SOS, check-in, both) |
