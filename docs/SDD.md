@@ -153,9 +153,103 @@ Our riders' own GPS tracks, stops and ratings are our data (with their consent),
 
 **Costs.** Free tiers cover testing and a few hundred riders. Past that: a hosted plan ($20 to $59 a month) or one self-hosted server for Valhalla and Photon covering India (estimated $20 to $40 a month).
 
+## Scale and capacity
+
+Targets: **100** riders at once by the closed beta, **1,000** at once within a year (a busy Sunday morning), and a design that reaches **10,000** by adding servers, not rewriting.
+
+**Assumptions** (to be replaced by real numbers from analytics after the beta):
+
+| Input | Value |
+| --- | --- |
+| Riders in a group ride at the Sunday peak | 60% of riders online; average group 8, maximum 30 |
+| Live location update | Every 5 s while moving, every 30 s while stopped; about 250 bytes on the wire |
+| Searches | 2 per ride, about 7 requests each after debounce (6 suggestions, 1 place lookup) |
+| Routes | 1 per navigated ride plus about 2 re-routes; a group ride fetches the route once, on the leader's phone |
+| Peak start | All riders start within 15 minutes (6 AM Sunday) |
+| Track recording | 1 GPS point a second, about 100 bytes in SQLite |
+
+**Load at each size** (riders online at the same time):
+
+| | 100 | 1,000 | 10,000 |
+| --- | --- | --- | --- |
+| Live location writes (Realtime Database) | 12 a second | 120 a second | 1,200 a second: above the 1,000 a second guideline for one database, so rooms are spread over 2 to 4 database instances by room ID |
+| Live location messages delivered | 84 a second | 840 a second, about 0.75 GB an hour | 8,400 a second, about 7.5 GB an hour |
+| Open connections | 60 | 600 | 6,000 (limit is 200,000 per database) |
+| Search requests at the 6 AM peak | 1 a second | 8 a second | 80 a second |
+| Search requests a day (daily riders = online peak) | 1,400 | 14,000 | 140,000 |
+| Route requests at the peak | 0.1 a second | 1 a second | 10 a second |
+| Map tiles (OpenFreeMap, cached on phone) | about 3 MB per rider-hour | same | same |
+
+**What each size needs:**
+
+| Size | Search and routing | Live data | Rough monthly cost |
+| --- | --- | --- | --- |
+| 100 | Geoapify free (3,000 a day, 5 a second) | Firebase Blaze plan (Spark caps at 100 connections, too tight) within free allowances | About ₹0 |
+| 1,000 | Free tiers run out (14,000 searches a day, 8 a second peak). Self-host Photon and Valhalla for India on one 16 GB server, behind a small cache | One Realtime Database; about 10 to 20 GB downloaded a month | About $25 to $50 (server plus a few GB of Firebase download) |
+| 10,000 | Two servers behind a load balancer, or a paid hosted plan | 2 to 4 database instances, rooms assigned by ID | About $200 to $400 |
+
+**Ways to keep load down:** send a live update only when the rider moved 10 m or turned since the last one; slow updates to every 30 s at stops and every 15 s on low battery; cache search results per area on the server; never call search or routing from more than one phone per group for the shared route; keep a 100 MB tile cache on the phone.
+
+**Phone budgets on the realme 6 Pro:** map at 30 frames a second or better while following; battery drain under 15% an hour with screen, GPS and map on; cold start under 2 s; a 3-hour ride stores about 1 MB of track. Tracks older than 90 days are thinned to one point every 5 s.
+
+**Load testing (testing layer 3b):** before M3 ships, a script plays 1,000 fake riders in 125 rooms into a staging Firebase project for 30 minutes; the 95th-percentile delay from one rider's phone to the others' maps must stay under 2 s. Search and routing servers are tested at 3 times the expected peak.
+
+## Keeping rides and groups separate
+
+**Rides on one phone.**
+
+- Every ride gets a random ID (UUID) created on the phone when it starts, so it works offline and never clashes with another phone's rides. Every track point, stop and upload carries it.
+- A phone records one ride at a time. The recorder is a state machine (idle, recording, paused, ended); starting a ride while one is open asks to end the old one first.
+- If Android kills the app or the phone reboots, the foreground service restarts and continues the open ride if its last point is under 15 minutes old; otherwise it closes the ride at the last point.
+- Uploads are sent in numbered chunks per ride, so a retry after a dropped connection never duplicates points.
+
+**Group rooms.**
+
+- A room has a long random ID that can't be guessed, plus a 6-character join code (no look-alike characters such as 0 and O) that works only while the room is open. Join attempts are rate-limited.
+- Database security rules let only room members read the room, and let each rider write only their own live location. Two groups riding the same road share nothing.
+- A rider is in one room at a time; joining another room leaves the first. Their own ride recording keeps its ID whether they join or leave mid-ride, and the room keeps a reference to it for the replay.
+- Rooms hold at most 30 riders.
+- If the leader is offline for 5 minutes, leadership passes to the earliest-joined rider still online. The leader can also hand it over.
+- Each live update carries a server timestamp; an update older than the one already shown is ignored, so late packets can't move a rider backwards.
+- One account on two phones: the latest phone takes over the rider's dot, and the other shows "riding on another device".
+- Each room stores the app's protocol version; a phone too old to understand the room is asked to update before joining.
+
+## Corner cases
+
+| Situation | What the app does |
+| --- | --- |
+| GPS lost in a tunnel or ghat section | Freezes the dot and shows "GPS weak". On return, the gap is added as a straight line only if the implied speed is believable (under 150 km/h); otherwise it is left as a gap. |
+| GPS jumps in a city (bad reflections) | Drops points with accuracy worse than 50 m or an implied speed over 200 km/h |
+| Mobile data or tether drops | Map, saved route and next-turn banner keep working. Group riders show "last seen". Uploads queue. Search falls back to saved and recent places and dropping a pin on the map. |
+| Android battery manager kills the app | Foreground service with notification, first-run guide for realme and similar phones, and resume rule above |
+| Battery under 15% | GPS every 2 s, live updates every 15 s, lower brightness. Under 5%: save and end the ride. |
+| Phone storage nearly full | Warns at 500 MB free; under 100 MB keeps stats but stops storing track points |
+| Ride passes midnight or lasts days | Belongs to its start date; durations use the phone's monotonic clock and GPS time, not the wall clock |
+| Mock-location app on | Ride is flagged; it doesn't count for gap alerts or insights |
+| Leader changes the route mid-ride | Route has a version number; members get "Route updated" and the new line |
+| Pillion with the app in the same group | Can mark themselves as pillion, so the bike isn't counted twice in gap alerts |
+| Search finds nothing, or spelling is Hinglish | Shows saved and recent places and lets the rider long-press the map to drop a pin |
+| A map, search or routing provider is down | Remote config switches provider; cached tiles and the saved route keep working; the Google Maps button stays available |
+| App update while a ride is open | Play update is deferred until the ride ends |
+
+## Adoption and monitoring
+
+The in-app map is only worth it if riders use it instead of Google Maps. These numbers are tracked from M1b, without location data in analytics:
+
+| Measure | Target after the beta |
+| --- | --- |
+| Navigated rides that stay on our map (not the Google Maps button) | 70% or more |
+| Searches where a suggestion is picked within 2 tries | 85% or more |
+| Riders still riding with the app after 7 and 30 days | 40% and 25% |
+| Rides per active rider per week | 3 or more |
+| Group rides a week, and riders per group | Tracked, no target yet |
+| Crash-free sessions | 99.5% or more |
+
+Monitoring: Crashlytics for crashes, Firebase Performance for start time and frame rate, error rates per map provider, and budget alerts on Firebase and the map providers at $10 and $50 a month. Every provider and feature has a remote-config switch to turn it off without an app update.
+
 ## Rider data and insights
 
-The long-term business is convenience for riders, paid for by insights sold to restaurant, dhaba and hotel owners on riding routes. This section sets the rules now so the data collected from M2 onward can be used later without rework. It is a design, not legal advice: a lawyer reviews it before the first sale.
+This is a future step: the first priority is an app riders adopt without Google Maps. The long-term business is convenience for riders, paid for by insights sold to restaurant, dhaba and hotel owners on riding routes. This section sets the rules now so the data collected from M2 onward can be used later without rework. It is a design, not legal advice: a lawyer reviews it before the first sale.
 
 **Law.** India's Digital Personal Data Protection Act 2023 and its Rules (notified 14 Nov 2025) apply. Most duties (notice, consent, security, erasure, breach reporting) apply from about **13 May 2027**, 18 months after notification, and the app should meet them from day one. GPS tracks and stops are personal data: they show where someone lives, works and eats.
 
@@ -264,7 +358,7 @@ The 4 g, 50 ms and timing values are starting points. Field tests (testing layer
 | M1 · Dashboard (done) | Glove tiles, speed, Google Maps hand-off, music controls, rain lock, themes, heat watchdog | Unit and bench tests pass; a week of your own commutes |
 | M1b · In-app map | Map screen and dashboard map tile, search with suggestions, saved places, two-wheeler route preview with ETA, riding with route line and next-turn banner, off-route re-fetch, offline area download, Google Maps as optional button | Unit tests for the search debounce and off-route logic; 10 real trips where the next-turn banner is correct at every turn |
 | M2 · Ride capture and stats | Recording, stats, stop detection, replay, destination mode, GPX export, fuel log, service reminders | 10 rides, distance within 3% of the bike's odometer |
-| M3 · Backend and group rooms | Firebase setup, sign-in, rooms by code, QR or link, live group map, last seen | Simulated 10-rider group runs without errors |
+| M3 · Backend and group rooms | Firebase setup, sign-in, rooms by code, QR or link, live group map, last seen | Simulated 10-rider group runs without errors; 1,000-rider load test passes (layer 3b) |
 | M4 · Gap alerts and group tools | Gap alerts, snooze and mute, leader's shared route, quick messages read aloud, regroup pin | Field tests with 3, then 8 to 10 riders pass |
 | M5 · Safety and AI | Crash detection, SOS, AI ride analysis and planning, rain-on-route alerts, voice turn-by-turn and rerouting | Crash tests pass; 12+ testers for 14 days in closed beta |
 | M6 · Voice (optional) | Group voice room over the internet, Spotify Jam shortcut | Go or no-go after the beta |
@@ -280,6 +374,7 @@ Every milestone passes these layers in order. Nothing goes on a real road until 
 | 1. Unit tests | Gap alerts, stop detection, stats, crash detection, heat levels, search debounce, off-route detection, maneuver to banner text | Automated tests on recorded and made-up data | All pass on every change |
 | 2. Simulated rides | Ride recording, stats, destination mode, route following and off-route | Replay saved GPX tracks through Android's mock location | Distance within 1% of the track's length |
 | 3. Simulated group | Rooms, live map, gap alerts, snooze | A script plays 5 to 10 fake riders into the Firebase emulator | Alerts fire and clear at the right moments |
+| 3b. Load test | Realtime Database, search and routing servers at scale | 1,000 fake riders in 125 rooms for 30 minutes; servers at 3 times peak | 95th-percentile live update delay under 2 s; no errors |
 | 4. Bench device tests | Battery drain, heat, background survival | realme 6 Pro plus one other Android phone, screen on for 2 hours, charging and not | App survives 2 hours in the background; heat watchdog steps in |
 | 5. Solo field tests | Dashboard, rain lock, recording, stops | About 10 real commutes and one long ride | Distance within 3% of the bike's odometer; no missed stops |
 | 6. Group field tests | Live map, gap alerts, quick messages | 3 riders first, then 8 to 10, with planned gaps | Everyone gets each alert; no alert storms |
