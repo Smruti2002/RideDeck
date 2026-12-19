@@ -37,7 +37,7 @@ Future<void> main() async {
   final config = MapProviderConfig.fromMap({
     'proxyUrl': AppConfig.proxyUrl,
   }, allowDebugHosts: !const bool.fromEnvironment('dart.vm.product'));
-  unawaited(_mapEngineSetup());
+  unawaited(mapEngineSetup());
 
   PlaceStore store;
   try {
@@ -97,7 +97,8 @@ Future<Future<String?> Function()> _startAppCheck() async {
   }
 }
 
-Future<void> _mapEngineSetup() async {
+/// Map engine settings OpenFreeMap asks for. Also used by the emulator gate.
+Future<void> mapEngineSetup() async {
   try {
     // OpenFreeMap asks for a unique User-Agent and at most 4 parallel
     // requests for offline downloads.
