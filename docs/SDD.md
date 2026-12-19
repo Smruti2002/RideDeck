@@ -22,7 +22,7 @@ Dec 14, 2026 · @Smruti · revised Dec 19, 2026 as one product document: in-app 
 **Non-goals for now**
 
 - Live traffic. No open routing service has it, so an optional "Open in Google Maps" button stays for traffic-heavy trips.
-- Our own map engine or map data. We use MapLibre, OpenStreetMap data and hosted services.
+- Building our own map engine or collecting our own map data. We don't need to: the map is drawn by MapLibre (an open-source map library we embed in the app), the roads and places come from OpenStreetMap, and search and routes come from hosted services (see Maps, search and routing). What is ours is the screens, styling and riding features on top.
 - A family locator or "always share" feature. Location is shared only during a ride the rider started.
 - Auto-start on bike power (many riders use their main phone).
 - Our own music streaming. Group listening uses Spotify Jam.
