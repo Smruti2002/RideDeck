@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../core/fuel/bike.dart';
+import '../core/fuel/fuel_range.dart';
 import '../core/geo.dart';
 import '../core/ids.dart';
 import '../services/ride/ride_store.dart';
@@ -19,6 +20,17 @@ class GarageState extends ChangeNotifier {
   List<FuelEntry> fuelLog = [];
   List<ServiceReminder> reminders = [];
   ParkingSpot? parking;
+
+  /// Fuel left, from fills and ridden distance (M2b fuel range).
+  late FuelTank tank = FuelTank(tankL: bike.tankL);
+
+  /// Range now, with [rideKm] ridden since the tank was last updated (the
+  /// ride in progress). Null until a fill or "tank is about …".
+  double? rangeKm({double rideKm = 0}) {
+    final r = tank.rangeKm(kmpl);
+    if (r == null) return null;
+    return (r - rideKm * 0.9).clamp(0, double.infinity).toDouble();
+  }
 
   /// km per litre: the rider's own once the log has 2 full-tank fills,
   /// else the typical value for the bike type.
@@ -50,6 +62,11 @@ class GarageState extends ChangeNotifier {
           ServiceReminder.fromJson((e as Map).cast<String, dynamic>()),
       ];
     }
+    final t = await store.getJson('tank');
+    tank = t is Map
+        ? FuelTank.fromJson(t.cast<String, dynamic>())
+        : FuelTank(tankL: bike.tankL);
+    tank.tankL = bike.tankL;
     final p = await store.getJson('parking');
     if (p is Map) parking = ParkingSpot.fromJson(p.cast<String, dynamic>());
     notifyListeners();
@@ -59,6 +76,7 @@ class GarageState extends ChangeNotifier {
     final first = !hasBike;
     bike = b;
     hasBike = true;
+    tank.tankL = b.tankL;
     await store.putJson('bike', b.toJson());
     if (first && reminders.isEmpty) {
       // Common starting points; the rider edits or removes them.
@@ -109,7 +127,18 @@ class GarageState extends ChangeNotifier {
       hasBike = true;
       await store.putJson('bike', bike.toJson());
     }
+    tank.tankL = bike.tankL;
+    tank.fill(litres, full: fullTank);
+    await store.putJson('tank', tank.toJson());
     await _saveFuel();
+    notifyListeners();
+  }
+
+  /// "Tank is about half" (0..1).
+  Future<void> setTankFraction(double f) async {
+    tank.tankL = bike.tankL;
+    tank.setFraction(f);
+    await store.putJson('tank', tank.toJson());
     notifyListeners();
   }
 
@@ -158,6 +187,8 @@ class GarageState extends ChangeNotifier {
   Future<void> addRideDistance(double km) async {
     if (km <= 0) return;
     bike.odometerKm += km;
+    tank.ride(km, kmpl);
+    await store.putJson('tank', tank.toJson());
     if (hasBike) await store.putJson('bike', bike.toJson());
     notifyListeners();
   }

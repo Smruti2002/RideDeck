@@ -6,11 +6,16 @@ import '../core/nav/banner_text.dart';
 import '../services/map/trip_pack_manager.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
+import '../core/fuel/fuel_range.dart';
+import '../state/garage_state.dart';
 import '../state/navigation_state.dart';
+import '../state/safety_state.dart';
 import 'app_lock.dart';
 import 'garage_screen.dart';
 import 'home_screen.dart';
 import 'rides_screen.dart';
+import 'safety_overlay.dart';
+import 'safety_settings_screen.dart';
 import 'just_ride_view.dart';
 import 'rain_lock.dart';
 import 'route_preview_screen.dart';
@@ -96,24 +101,32 @@ class DashboardScreen extends StatelessWidget {
         onTap: s.resetTrip,
         child: BigLabel(
           s.trip.distanceKm.toStringAsFixed(1),
-          caption: 'km trip · tap to reset',
+          caption: 'km trip · max ${s.trip.maxSpeedKmh.round()}',
         ),
       ),
       Tile(
-        semanticLabel: 'Clock',
-        child: BigLabel(
-          hhmm(s.now),
-          caption: 'max ${s.trip.maxSpeedKmh.round()} km/h',
-        ),
-      ),
-      Tile(
-        semanticLabel: 'Battery',
+        semanticLabel: 'Clock and battery',
         color: s.batteryPercent <= 15 && !s.charging
             ? Colors.red.shade200
             : null,
         child: BigLabel(
-          '${s.batteryPercent}%',
-          caption: s.charging ? 'charging' : 'battery',
+          hhmm(s.now),
+          caption:
+              '${s.batteryPercent}% ${s.charging ? 'charging' : 'battery'}',
+        ),
+      ),
+      Tile(
+        semanticLabel: 'SOS. Hold 3 seconds to text your contacts',
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SosButton(key: ValueKey('dash-sos'), size: 72),
+            SizedBox(height: 4),
+            Text(
+              'Hold for SOS',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ],
         ),
       ),
       _MapTile(s),
@@ -125,20 +138,7 @@ class DashboardScreen extends StatelessWidget {
             : NavigationLauncher.call(s.homeNumber),
         child: const BigLabel('Call home', size: 30),
       ),
-      Tile(
-        semanticLabel: 'Nearest fuel',
-        onTap: NavigationLauncher.nearestFuel,
-        child: const Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.local_gas_station, size: 48),
-            Text(
-              'Fuel',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-            ),
-          ],
-        ),
-      ),
+      const _FuelTile(),
       Tile(
         semanticLabel: 'Rain lock',
         onTap: () => s.setRainLock(true),
@@ -268,6 +268,15 @@ class DashboardScreen extends StatelessWidget {
                   ),
                 ),
                 ListTile(
+                  key: const ValueKey('open-safety'),
+                  title: const Text('Safety'),
+                  subtitle: const Text(
+                    'Emergency contacts, home-safe check-in, crash SOS, medical ID',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => SafetySettingsScreen.open(context),
+                ),
+                ListTile(
                   title: const Text('Rides'),
                   subtitle: const Text('History, replay and GPX export'),
                   trailing: const Icon(Icons.chevron_right),
@@ -291,6 +300,49 @@ class DashboardScreen extends StatelessWidget {
 }
 
 /// Map tile: the next turn while riding a route, else "Where to?".
+/// Nearest fuel, with the fuel range (SDD: amber under 50 km, red when the
+/// next pump on the route is out of range).
+class _FuelTile extends StatelessWidget {
+  const _FuelTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final safety = context.watch<SafetyController>();
+    final garage = context.watch<GarageState>();
+    final range = safety.range?.rangeKm ?? garage.rangeKm();
+    final level = safety.range?.level;
+    return Tile(
+      key: const ValueKey('fuel-tile'),
+      semanticLabel: range == null
+          ? 'Nearest fuel'
+          : 'Nearest fuel. Range about ${range.round()} km',
+      color: switch (level) {
+        RangeLevel.beyond => Colors.red.shade200,
+        RangeLevel.low => Colors.amber.shade200,
+        _ => null,
+      },
+      onTap: NavigationLauncher.nearestFuel,
+      onLongPress: () => GarageScreen.setTank(context),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.local_gas_station, size: 48),
+          const Text(
+            'Fuel',
+            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+          ),
+          if (range != null)
+            Text(
+              '${range.round()} km range',
+              key: const ValueKey('fuel-range'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MapTile extends StatelessWidget {
   const _MapTile(this.s);
   final DashboardState s;

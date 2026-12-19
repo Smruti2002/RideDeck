@@ -90,6 +90,12 @@ flutter test "$TEST" -d "$SERIAL" "$@" 2>&1 |
         REPLAY_PID=$!
         echo ">> replaying $file through the emulator GPS"
         ;;
+      *"RIDEDECK_GATE: accel "*)
+        # x y z in m/s² for the emulator's accelerometer.
+        read -r ax ay az <<<"${line##*RIDEDECK_GATE: accel }"
+        "${ADB[@]}" emu sensor set acceleration "$ax:$ay:$az" >/dev/null
+        echo ">> accelerometer $ax:$ay:$az"
+        ;;
       *"RIDEDECK_GATE: screen-off"*)
         "${ADB[@]}" shell input keyevent KEYCODE_SLEEP
         echo ">> screen off"

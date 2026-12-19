@@ -189,6 +189,57 @@ class GarageScreen extends StatelessWidget {
     );
   }
 
+  /// "Tank is about …": Full, ¾, ½, ¼, Reserve. Corrects the fuel range
+  /// when the rider knows better than the estimate.
+  static Future<void> setTank(BuildContext context) async {
+    final g = context.read<GarageState>();
+    const options = [
+      ('Full', 1.0),
+      ('¾', 0.75),
+      ('½', 0.5),
+      ('¼', 0.25),
+      ('Reserve', 0.12),
+    ];
+    final f = await showModalBottomSheet<double>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Tank is about',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (label, v) in options)
+                    SizedBox(
+                      height: 64,
+                      child: FilledButton.tonal(
+                        key: ValueKey('tank-$label'),
+                        onPressed: () => Navigator.pop(sheet, v),
+                        child: Text(
+                          label,
+                          style: const TextStyle(fontSize: 22),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (f != null) await g.setTankFraction(f);
+  }
+
   static Future<void> addReminder(BuildContext context) async {
     final g = context.read<GarageState>();
     final r = await _form(
@@ -242,6 +293,17 @@ class GarageScreen extends StatelessWidget {
           CardBox(
             child: Column(
               children: [
+                PlaceRow(
+                  key: const ValueKey('tank-row'),
+                  icon: Icons.speed,
+                  title: g.rangeKm() == null
+                      ? 'How full is the tank?'
+                      : 'Range about ${g.rangeKm()!.round()} km',
+                  subtitle: g.tank.leftL == null
+                      ? 'Tap to set, so RideDeck can warn before you run dry'
+                      : '${_n(g.tank.leftL!)} l of ${_n(b.tankL)} l left · tap to correct',
+                  onTap: () => setTank(context),
+                ),
                 PlaceRow(
                   key: const ValueKey('add-fuel'),
                   icon: Icons.local_gas_station,

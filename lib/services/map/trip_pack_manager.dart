@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/geo.dart';
 import '../../core/nav/corridor.dart';
+import '../../core/nav/route_progress.dart';
+import '../../core/safety/places.dart';
 import 'place_store.dart';
 import 'provider_config.dart';
 import 'trip_pack.dart';
@@ -24,7 +27,11 @@ class TripPackManager extends ChangeNotifier {
     this.config = MapProviderConfig.defaults,
     this.freeBytes,
     this.maxTilesPerPart = 2800,
+    this.corridor,
   });
+
+  /// Places along a route (the proxy's `/corridor`), for M2b.
+  final Future<List<CorridorPlace>> Function(List<GeoPoint> shape)? corridor;
 
   /// Tile limit per part (OpenFreeMap allows 3,000 per download).
   final int maxTilesPerPart;
@@ -42,6 +49,8 @@ class TripPackManager extends ChangeNotifier {
 
   final Map<String, TripPack> _packs = {};
   final Set<String> _wantResume = {};
+  final Set<String> _wantPlaces = {};
+  final Map<String, List<GeoPoint>> _routes = {};
   StreamSubscription<bool>? _netSub;
   bool _busy = false;
   final List<(String, int)> _queue = [];
@@ -55,6 +64,10 @@ class TripPackManager extends ChangeNotifier {
     }
     _netSub = network.onlineChanges.listen((online) {
       if (!online) return;
+      for (final id in _wantPlaces.toList()) {
+        final route = _routes[id];
+        if (route != null) fetchPlaces(id, route);
+      }
       for (final id in _wantResume.toList()) {
         final part = _packs[id]?.nextPart;
         if (part != null) download(id, part.index);
@@ -76,17 +89,44 @@ class TripPackManager extends ChangeNotifier {
         for (final r in trip.routes.values)
           if (r != trip.route) ...r.shape,
     ];
-    if (existing != null && !withAlternatives) return existing;
+    _routes[trip.id] = trip.route.shape;
+    if (existing != null && !withAlternatives) {
+      if (!existing.placesSaved)
+        unawaited(fetchPlaces(trip.id, trip.route.shape));
+      return existing;
+    }
     if (existing != null) await delete(existing.id);
     final plan = planCorridor(line, maxTilesPerPart: maxTilesPerPart);
     final pack = TripPack.fromPlan(trip.id, trip.destination.name, plan);
     _packs[pack.id] = pack;
     await store.savePack(pack);
     notifyListeners();
+    unawaited(fetchPlaces(pack.id, trip.route.shape));
     if (pack.parts.length == 1 && await network.isWifi()) {
       unawaited(download(pack.id, 0));
     }
     return pack;
+  }
+
+  /// Saves the places along the route into the pack. Small (a few KB), so
+  /// it runs on any connection; retried when the connection comes back.
+  Future<void> fetchPlaces(String packId, List<GeoPoint> shape) async {
+    final c = corridor;
+    final pack = _packs[packId];
+    if (c == null || pack == null || pack.placesSaved) return;
+    _routes[packId] = shape;
+    _wantPlaces.add(packId);
+    try {
+      final raw = await c(shape);
+      pack
+        ..places = placeAlong(raw, RouteGeometry(shape))
+        ..placesSaved = true;
+      _wantPlaces.remove(packId);
+      await store.savePack(pack);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Trip pack places failed: $e');
+    }
   }
 
   /// Whether downloading [pack]'s next part would leave under 500 MB free.
@@ -187,6 +227,7 @@ class TripPackManager extends ChangeNotifier {
   Future<void> delete(String packId) async {
     final p = _packs.remove(packId);
     _wantResume.remove(packId);
+    _wantPlaces.remove(packId);
     if (p == null) return;
     for (final part in p.parts) {
       for (final r in part.regions) {

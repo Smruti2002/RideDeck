@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../core/geo.dart';
 import '../../core/nav/corridor.dart';
+import '../../core/safety/places.dart';
 
 enum PackPartStatus { pending, downloading, done, failed }
 
@@ -77,10 +78,17 @@ class TripPack {
     required this.parts,
     required this.createdAt,
     this.lastRideAt,
-  });
+    List<CorridorPlace>? places,
+    this.placesSaved = false,
+  }) : places = places ?? [];
 
   final String id, name;
   final List<PackPart> parts;
+
+  /// Pumps, rest stops, hospitals, police and mechanics along the route,
+  /// placed along it (M2b). Saved once, used offline.
+  List<CorridorPlace> places;
+  bool placesSaved;
   final DateTime createdAt;
   DateTime? lastRideAt;
 
@@ -126,6 +134,8 @@ class TripPack {
     'parts': [for (final p in parts) p.toJson()],
     'createdAt': createdAt.toIso8601String(),
     if (lastRideAt != null) 'lastRideAt': lastRideAt!.toIso8601String(),
+    if (placesSaved) 'placesSaved': true,
+    if (places.isNotEmpty) 'places': [for (final p in places) p.toJson()],
   };
 
   factory TripPack.fromJson(Map<String, dynamic> j) => TripPack(
@@ -139,6 +149,11 @@ class TripPack {
     lastRideAt: j['lastRideAt'] == null
         ? null
         : DateTime.parse(j['lastRideAt'] as String),
+    placesSaved: j['placesSaved'] as bool? ?? false,
+    places: [
+      for (final p in (j['places'] as List?) ?? const [])
+        ?CorridorPlace.fromJson((p as Map).cast<String, dynamic>()),
+    ],
   );
 
   factory TripPack.fromPlan(String id, String name, TripPackPlan plan) =>

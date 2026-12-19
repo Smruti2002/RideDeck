@@ -283,6 +283,8 @@ IconData placeIcon(PlaceKind k) => switch (k) {
   PlaceKind.fuel => Icons.local_gas_station,
   PlaceKind.food => Icons.restaurant,
   PlaceKind.hospital => Icons.local_hospital,
+  PlaceKind.police => Icons.local_police,
+  PlaceKind.mechanic => Icons.build,
   PlaceKind.pin => Icons.push_pin,
   PlaceKind.place => Icons.place,
 };

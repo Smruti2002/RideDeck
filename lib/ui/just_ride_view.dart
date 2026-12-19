@@ -3,17 +3,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/fuel/fuel_range.dart';
 import '../core/nav/banner_text.dart';
 import '../core/nav/camera.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
+import '../state/garage_state.dart';
 import '../state/navigation_state.dart';
+import '../state/safety_state.dart';
 import 'dashboard_screen.dart';
 import 'home_screen.dart';
 import '../state/ride_state.dart';
 import 'map/map_scene.dart';
 import 'ride_actions.dart';
 import 'rides_screen.dart' show km;
+import 'safety_overlay.dart';
 import 'music_panel.dart';
 import 'speedometer.dart';
 import 'theme.dart';
@@ -30,6 +34,9 @@ class JustRideView extends StatelessWidget {
     final c = RideColors.of(context);
     final nav = context.watch<NavigationController>();
     final rides = context.watch<RideController>();
+    final safety = context.watch<SafetyController>();
+    final range =
+        safety.range?.rangeKm ?? context.watch<GarageState>().rangeKm();
     final fix = s.lastFix;
     final status = Row(
       children: [
@@ -95,6 +102,11 @@ class JustRideView extends StatelessWidget {
                 ? Container(color: c.tile)
                 : context.read<MapViewBuilder>()(context, scene),
           ),
+          const Positioned(
+            right: 10,
+            bottom: 10,
+            child: SosButton(key: ValueKey('just-ride-sos'), size: 56),
+          ),
           Positioned(
             left: 10,
             bottom: 10,
@@ -121,7 +133,15 @@ class JustRideView extends StatelessWidget {
     );
     final fuel = nav.fuel;
     final fuelTile = PanelButton(
-      semanticLabel: 'Nearest fuel',
+      key: const ValueKey('just-ride-fuel'),
+      semanticLabel: range == null
+          ? 'Nearest fuel'
+          : 'Nearest fuel. Range about ${range.round()} km',
+      color: switch (safety.range?.level) {
+        RangeLevel.beyond => const Color(0xFFC62828),
+        RangeLevel.low => const Color(0xFFF9A825),
+        _ => null,
+      },
       onTap: fuel == null
           ? NavigationLauncher.nearestFuel
           : () => HomeScreen.routeTo(context, fuel.place),
@@ -159,7 +179,10 @@ class JustRideView extends StatelessWidget {
               ),
             ),
             Text(
-              fuel == null ? 'opens Google Maps' : 'ahead · tap to go',
+              [
+                if (range != null) '${range.round()} km range',
+                fuel == null ? 'opens Google Maps' : 'ahead · tap to go',
+              ].join(' · '),
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
