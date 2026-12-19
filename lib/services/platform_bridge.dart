@@ -30,6 +30,15 @@ class PlatformBridge {
   Future<void> openMediaAccessSettings() => _call('openMediaAccessSettings');
   Future<void> mediaCommand(String c) => _call('mediaCommand', {'command': c});
 
+  /// Android 13+: the recording notification needs this, asked when a ride
+  /// first starts.
+  Future<void> askNotificationPermission() =>
+      _call('askNotificationPermission');
+
+  /// Whether the phone has a screen lock (PIN, pattern, password).
+  Future<bool?> isDeviceSecure() => _call<bool>('isDeviceSecure');
+  Future<void> openSecuritySettings() => _call('openSecuritySettings');
+
   /// Free bytes in the app's storage, for the trip pack's low-space warning.
   Future<int?> freeBytes() => _call<int>('getFreeBytes');
 

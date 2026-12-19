@@ -34,6 +34,7 @@ import 'package:ridedeck/services/map/network.dart';
 import 'package:ridedeck/services/map/place_store.dart';
 import 'package:ridedeck/services/map/provider_config.dart';
 import 'package:ridedeck/services/map/trip_pack_manager.dart';
+import 'package:ridedeck/services/ride/ride_store.dart';
 import 'package:ridedeck/state/dashboard_state.dart';
 import 'package:ridedeck/state/navigation_state.dart';
 import 'package:ridedeck/ui/map/maplibre_map_view.dart';
@@ -55,6 +56,7 @@ class Gate {
   Widget app() => RideDeckRoot(
     dashboard: dash,
     store: store,
+    rideStore: MemoryRideStore(),
     search: search,
     routing: routing,
     engine: MapLibreOfflineEngine(),

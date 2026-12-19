@@ -9,6 +9,7 @@ import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
 import '../state/places_state.dart';
+import '../state/ride_state.dart';
 import 'dashboard_screen.dart';
 import 'map/map_scene.dart';
 import 'map/maplibre_map_view.dart' show boundsOfRoutes;
@@ -51,6 +52,14 @@ class RoutePreviewScreen extends StatelessWidget {
       if (go != true || !context.mounted) return;
     }
     nav.start();
+    final rides = context.read<RideController>();
+    if (!rides.active) {
+      await rides.start(
+        destinationName: nav.trip?.destination.name,
+        destination: nav.trip?.destination.point,
+      );
+    }
+    if (!context.mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(builder: (_) => const RidingScreen()),
     );

@@ -10,6 +10,8 @@ Design: [docs/SDD.md](docs/SDD.md). Android first (min Android 10, tested on rea
 
 **M1b · In-app map** is implemented: map screen and map tile, search with suggestions, saved places, Fastest/Fun/Simple routes, riding screen with route line and next-turn banner, ask before rerouting, offline trip packs, Google Maps as an optional button, and a search and routing proxy (Cloud Function with App Check) so the app holds no keys. Setup, emulator gate tests and the on-phone test list: [docs/M1b.md](docs/M1b.md).
 
+**M2 · Ride capture** is implemented: recording in a foreground service (screen off), stats, stop and traffic detection, history with map replay, destination mode, GPX export, fuel log with learned km/l, bike profile, service reminders, parking spot, Tap to resume after a kill, app PIN, no cloud backup. Details and tests: [docs/M2.md](docs/M2.md).
+
 The repo is public: never commit keys. App settings go in `env/*.json` (ignored; see `env/example.json`), provider keys in Firebase Secret Manager.
 
 ## Setup
@@ -40,7 +42,7 @@ The repo is public: never commit keys. App settings go in `env/*.json` (ignored;
 
 ## Project layout
 
-- `lib/core` pure Dart logic with unit tests (heat levels, trip meter, `nav/` routes, banner, off-route, trip pack planning)
+- `lib/core` pure Dart logic with unit tests (heat levels, trip meter, `nav/` routes, banner, off-route, trip pack planning, `ride/` recording stats and stops, `fuel/` bike and fuel log)
 - `lib/services` platform bridge, Google Maps hand-off, `map/` proxy client, saved places, offline trip packs
 - `lib/state` dashboard, navigation and saved places state
 - `lib/ui` screens and tiles; `ui/map` the MapLibre map
@@ -49,7 +51,7 @@ The repo is public: never commit keys. App settings go in `env/*.json` (ignored;
 - `integration_test/` and `tool/emulator_gate.sh` the M1b emulator gate
 - `android/.../MainActivity.kt` thermal status, battery temperature, media session, brightness, speech
 
-## Limitations in M1
+## Limitations
 
-- The speed and trip meter run only while the app is in the foreground. The background foreground-service recorder arrives in M2.
+- The dashboard's trip meter runs only while the app is on screen; recorded rides (M2) keep going with the screen off.
 - The heat watchdog can't stop charging; it asks you to unplug.

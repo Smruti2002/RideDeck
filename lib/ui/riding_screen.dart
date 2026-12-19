@@ -11,10 +11,13 @@ import '../services/map/trip_pack_manager.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
 import '../state/navigation_state.dart';
+import '../state/ride_state.dart';
+import '../core/ride/destination.dart';
 import 'dashboard_screen.dart';
 import 'map/map_scene.dart';
 import 'music_panel.dart';
 import 'rain_lock.dart';
+import 'ride_actions.dart';
 import 'theme.dart';
 import 'turn_banner.dart';
 import 'widgets.dart';
@@ -68,7 +71,8 @@ class RidingScreen extends StatelessWidget {
 
     Widget map() => context.read<MapViewBuilder>()(context, scene);
 
-    final chips = _chips(s, nav, pack, c);
+    final rides = context.watch<RideController>();
+    final chips = _chips(s, nav, pack, c, rides);
     Widget alert() => _AlertSlot(nav: nav, onEnd: () => _end(context));
     final hasAlert =
         nav.askReroute ||
@@ -351,6 +355,7 @@ class RidingScreen extends StatelessWidget {
     NavigationController nav,
     TripPack? pack,
     RideColors c,
+    RideController rides,
   ) {
     final f = nav.lastFix;
     final gpsOk =
@@ -358,7 +363,19 @@ class RidingScreen extends StatelessWidget {
         s.now.difference(f.time).inSeconds < 6 &&
         f.accuracyM <= 30;
     Color dot(bool ok) => ok ? c.ok : const Color(0xFFF9A825);
+    final dest = nav.trip?.destination;
+    final sun = nav.snapshot == null || dest == null
+        ? null
+        : DestinationInfo.compute(
+            now: s.now,
+            remainingS: nav.snapshot!.remainingS,
+            destination: dest.point,
+          );
     final items = <(String, Color)>[
+      if (rides.active)
+        rides.paused
+            ? ('Paused', const Color(0xFFF9A825))
+            : ('REC', const Color(0xFFC62828)),
       (gpsOk ? 'GPS' : 'GPS weak', dot(gpsOk)),
       if (pack != null)
         pack.isDone
@@ -373,6 +390,16 @@ class RidingScreen extends StatelessWidget {
         '${s.batteryPercent}%${s.charging ? ' charging' : ''}',
         dot(s.charging || s.batteryPercent > 20),
       ),
+      if (sun != null &&
+          sun.margin != null &&
+          sun.sunEvent == 'sunset' &&
+          sun.margin!.inMinutes < 90)
+        (
+          sun.describe(s.now, DashboardScreen.hhmm),
+          sun.margin!.isNegative
+              ? const Color(0xFFC62828)
+              : const Color(0xFFF9A825),
+        ),
       if (s.heat != HeatLevel.normal)
         (
           'Phone ${s.heat.name}',
@@ -415,11 +442,7 @@ class RidingScreen extends StatelessWidget {
     );
   }
 
-  static void _end(BuildContext context) {
-    context.read<NavigationController>().end();
-    context.read<DashboardState>().setRainLock(false);
-    Navigator.of(context).popUntil((r) => r.isFirst);
-  }
+  static void _end(BuildContext context) => RideActions.end(context);
 
   static void _openSheet(BuildContext context) {
     final s = context.read<DashboardState>();
@@ -443,6 +466,25 @@ class RidingScreen extends StatelessWidget {
                   Navigator.pop(sheet);
                   _end(context);
                 },
+              ),
+              Consumer<RideController>(
+                builder: (_, rides, _) => !rides.active
+                    ? const SizedBox.shrink()
+                    : ListTile(
+                        minTileHeight: 64,
+                        leading: Icon(
+                          rides.paused ? Icons.play_arrow : Icons.pause,
+                          size: 32,
+                        ),
+                        title: Text(
+                          rides.paused ? 'Resume recording' : 'Pause recording',
+                          style: const TextStyle(fontSize: 20),
+                        ),
+                        onTap: () {
+                          Navigator.pop(sheet);
+                          RideActions.togglePause(context);
+                        },
+                      ),
               ),
               ListTile(
                 minTileHeight: 64,
