@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/heat_watchdog.dart';
+import '../core/nav/banner_text.dart';
+import '../services/map/trip_pack_manager.dart';
 import '../services/navigation_launcher.dart';
 import '../state/dashboard_state.dart';
+import '../state/navigation_state.dart';
+import 'home_screen.dart';
+import 'just_ride_view.dart';
 import 'rain_lock.dart';
-import 'riding_view.dart';
+import 'route_preview_screen.dart';
 import 'tile.dart';
+import 'widgets.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -25,7 +31,7 @@ class DashboardScreen extends StatelessWidget {
                   _GpsBanner(s.gps, onTap: s.fixGps),
                 Expanded(
                   child: s.ridingView
-                      ? RidingView(s)
+                      ? JustRideView(s)
                       : LayoutBuilder(
                           builder: (context, c) {
                             // Fit every tile on screen with no scrolling:
@@ -72,7 +78,6 @@ class DashboardScreen extends StatelessWidget {
   }
 
   List<Widget> _tiles(BuildContext context, DashboardState s) {
-    final two = s.travelMode == TravelMode.twoWheeler;
     return [
       Tile(
         semanticLabel: 'Speed. Tap for riding view',
@@ -108,21 +113,7 @@ class DashboardScreen extends StatelessWidget {
           caption: s.charging ? 'charging' : 'battery',
         ),
       ),
-      Tile(
-        semanticLabel: 'Navigate',
-        onTap: () => askDestination(context, s),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(two ? Icons.two_wheeler : Icons.directions_car, size: 48),
-            const Text(
-              'Navigate',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-            ),
-            Text(two ? 'two-wheeler' : 'car'),
-          ],
-        ),
-      ),
+      _MapTile(s),
       _MusicTile(s),
       Tile(
         semanticLabel: 'Call home',
@@ -193,25 +184,6 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  static Future<void> askDestination(
-    BuildContext context,
-    DashboardState s,
-  ) async {
-    final d = await prompt(
-      context,
-      'Where to?',
-      'Place or address',
-      initial: s.lastDestination,
-    );
-    if (d == null || d.trim().isEmpty) return;
-    final ok = await s.navigateTo(d.trim());
-    if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open Google Maps')),
-      );
-    }
-  }
-
   static Future<void> askHome(BuildContext context, DashboardState s) async {
     final n = await prompt(
       context,
@@ -226,32 +198,156 @@ class DashboardScreen extends StatelessWidget {
   static void showSettings(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       builder: (_) => Consumer<DashboardState>(
         builder: (context, s, _) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                title: const Text('Night theme'),
-                value: s.nightMode,
-                onChanged: (_) => s.toggleNight(),
-              ),
-              SwitchListTile(
-                title: const Text('Car mode'),
-                subtitle: const Text('Navigation uses driving routes'),
-                value: s.travelMode == TravelMode.car,
-                onChanged: (v) =>
-                    s.setTravelMode(v ? TravelMode.car : TravelMode.twoWheeler),
-              ),
-              ListTile(
-                title: const Text('Home phone number'),
-                subtitle: Text(s.homeNumber.isEmpty ? 'Not set' : s.homeNumber),
-                onTap: () => askHome(context, s),
-              ),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  title: const Text('Night theme at sunset'),
+                  subtitle: const Text(
+                    'Switches by itself at sunset and sunrise',
+                  ),
+                  value: s.autoNight,
+                  onChanged: s.setAutoNight,
+                ),
+                SwitchListTile(
+                  title: const Text('Night theme'),
+                  value: s.nightMode,
+                  onChanged: (_) => s.toggleNight(),
+                ),
+                Consumer<NavigationController>(
+                  builder: (context, nav, _) => SwitchListTile(
+                    title: const Text('Reroute without asking'),
+                    subtitle: const Text(
+                      'Off: the app asks "New route?" when you leave the route',
+                    ),
+                    value: nav.autoReroute,
+                    onChanged: nav.setAutoReroute,
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Offline maps'),
+                  subtitle: const Text('Saved trip packs and their size'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const OfflineMapsScreen(),
+                    ),
+                  ),
+                ),
+                SwitchListTile(
+                  title: const Text('Car mode'),
+                  subtitle: const Text('Navigation uses driving routes'),
+                  value: s.travelMode == TravelMode.car,
+                  onChanged: (v) => s.setTravelMode(
+                    v ? TravelMode.car : TravelMode.twoWheeler,
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Home phone number'),
+                  subtitle: Text(
+                    s.homeNumber.isEmpty ? 'Not set' : s.homeNumber,
+                  ),
+                  onTap: () => askHome(context, s),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Map tile: the next turn while riding a route, else "Where to?".
+class _MapTile extends StatelessWidget {
+  const _MapTile(this.s);
+  final DashboardState s;
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = context.watch<NavigationController>();
+    final snap = nav.snapshot;
+    if (nav.riding && snap != null) {
+      return Tile(
+        semanticLabel: 'Next turn. Tap for the map',
+        onTap: () => RoutePreviewScreen.openRiding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(turnIcon(snap.next.kind), size: 48),
+            Text(
+              formatDistance(snap.distanceToNextM),
+              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900),
+            ),
+            const Text('tap for map'),
+          ],
+        ),
+      );
+    }
+    return Tile(
+      semanticLabel: 'Map. Where to?',
+      onTap: () => HomeScreen.openSearch(context),
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.map, size: 48),
+          Text(
+            'Map',
+            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+          ),
+          Text('where to?'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every saved trip pack with its size; delete any of them.
+class OfflineMapsScreen extends StatelessWidget {
+  const OfflineMapsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.watch<TripPackManager>();
+    final packs = m.packs;
+    final total = packs.fold(0, (a, p) => a + p.bytesDone);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Offline maps')),
+      body: packs.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Plan a route and its map is saved here for riding without a signal.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 17),
+                ),
+              ),
+            )
+          : ListView(
+              children: [
+                ListTile(title: Text('${formatBytes(total)} in all')),
+                for (final p in packs)
+                  ListTile(
+                    minTileHeight: 64,
+                    title: Text(p.name),
+                    subtitle: Text(
+                      p.isDone
+                          ? 'Saved · ${formatBytes(p.bytesDone)}'
+                          : '${p.partsDone} of ${p.parts.length} parts · about ${formatBytes(p.estimatedBytes)}',
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Delete',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => m.delete(p.id),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }

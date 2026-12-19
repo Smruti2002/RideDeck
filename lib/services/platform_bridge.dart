@@ -30,6 +30,9 @@ class PlatformBridge {
   Future<void> openMediaAccessSettings() => _call('openMediaAccessSettings');
   Future<void> mediaCommand(String c) => _call('mediaCommand', {'command': c});
 
+  /// Free bytes in the app's storage, for the trip pack's low-space warning.
+  Future<int?> freeBytes() => _call<int>('getFreeBytes');
+
   Future<MediaInfo?> mediaInfo() async {
     final m = await _call<Map<Object?, Object?>>('getMediaInfo');
     if (m == null) return null;

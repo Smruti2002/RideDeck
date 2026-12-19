@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'package:ridedeck/state/dashboard_state.dart';
 import 'package:ridedeck/ui/dashboard_screen.dart';
 
+import 'harness.dart';
+
 void main() {
   ridingViewTests();
   dialogTests();
@@ -15,15 +17,11 @@ void main() {
     Size(640, 360),
   ]) {
     testWidgets('dashboard fits $size without overflow', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        ChangeNotifierProvider(
-          create: (_) => DashboardState()..speedKmh = 88,
-          child: const MaterialApp(home: DashboardScreen()),
-        ),
-      );
+      await setSize(tester, size);
+      final h = Harness();
+      h.dash.speedKmh = 88;
+      await tester.pumpWidget(h.app(home: const DashboardScreen()));
+      await settle(tester, 3);
       expect(tester.takeException(), isNull);
       expect(find.text('Rain lock'), findsOneWidget);
       expect(find.text('Settings'), findsOneWidget);
@@ -48,21 +46,16 @@ void ridingViewTests() {
     Size(640, 360),
   ]) {
     testWidgets('riding view fits $size', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        ChangeNotifierProvider(
-          create: (_) => DashboardState()
-            ..speedKmh = 135
-            ..ridingView = true,
-          child: const MaterialApp(home: DashboardScreen()),
-        ),
-      );
-      await tester.pump(const Duration(seconds: 1));
+      await setSize(tester, size);
+      final h = Harness();
+      h.dash
+        ..speedKmh = 135
+        ..ridingView = true;
+      await tester.pumpWidget(h.app(home: const DashboardScreen()));
+      await settle(tester, 10);
       expect(tester.takeException(), isNull);
       expect(find.text('135'), findsOneWidget);
-      for (final t in ['Maps', 'Rain lock', 'More']) {
+      for (final t in ['Fuel', 'Tiles', 'Rain lock']) {
         final r = tester.getRect(find.text(t));
         expect(
           r.bottom <= size.height && r.right <= size.width,

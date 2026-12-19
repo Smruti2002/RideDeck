@@ -43,3 +43,19 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Keys never go in this public repo. Real config lives in env/*.json (passed
+# with --dart-define-from-file) and in Firebase Secret Manager.
+/env/*.json
+!/env/example.json
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+.env
+.env.*
+functions/node_modules/
+functions/lib/
+functions/.secret.local
+functions/.runtimeconfig.json
+.firebase/
+firebase-debug.log

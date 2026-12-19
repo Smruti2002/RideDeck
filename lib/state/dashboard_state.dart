@@ -6,7 +6,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../core/fix.dart';
+import '../core/geo.dart';
 import '../core/heat_watchdog.dart';
+import '../core/sun.dart';
 import '../core/trip_meter.dart';
 import '../services/navigation_launcher.dart';
 import '../services/platform_bridge.dart';
@@ -14,9 +17,16 @@ import '../services/platform_bridge.dart';
 enum GpsStatus { starting, ok, noPermission, deniedForever, serviceOff }
 
 class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
-  DashboardState({PlatformBridge? bridge, Battery? battery})
-    : bridge = bridge ?? PlatformBridge(),
-      _battery = battery ?? Battery();
+  DashboardState({
+    PlatformBridge? bridge,
+    Battery? battery,
+    this.positionOverride,
+  }) : bridge = bridge ?? PlatformBridge(),
+       _battery = battery ?? Battery();
+
+  /// Replaces the GPS with another source of fixes (simulated rides in
+  /// integration tests). Permission checks are skipped.
+  final Stream<Fix>? positionOverride;
 
   final PlatformBridge bridge;
   final Battery _battery;
@@ -25,6 +35,13 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
 
   // Live values
   double speedKmh = 0;
+
+  /// Last good fix, or null before the first one.
+  Fix? lastFix;
+  final _fixes = StreamController<Fix>.broadcast();
+
+  /// Every GPS fix, for the navigation controller.
+  Stream<Fix> get fixes => _fixes.stream;
   GpsStatus gps = GpsStatus.starting;
   DateTime now = DateTime.now();
   int batteryPercent = 100;
@@ -36,6 +53,9 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   // Settings (persisted)
   TravelMode travelMode = TravelMode.twoWheeler;
   bool nightMode = false;
+
+  /// Switch to the night theme by itself at sunset and back at sunrise.
+  bool autoNight = true;
   bool rainLock = false;
 
   /// Minimal riding view (gauge + essentials). Entered when moving or by
@@ -48,7 +68,7 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
   String lastDestination = '';
 
   SharedPreferences? _prefs;
-  StreamSubscription<Position>? _posSub;
+  StreamSubscription<dynamic>? _posSub;
   Timer? _clock, _slow;
   bool _slowGps = false;
   double? _lastBrightness;
@@ -58,11 +78,13 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
     _prefs = await SharedPreferences.getInstance();
     travelMode = TravelMode.values[_prefs!.getInt('travelMode') ?? 0];
     nightMode = _prefs!.getBool('night') ?? false;
+    autoNight = _prefs!.getBool('autoNight') ?? true;
     homeNumber = _prefs!.getString('home') ?? '';
     lastDestination = _prefs!.getString('dest') ?? '';
     await WakelockPlus.enable();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       now = DateTime.now();
+      if (now.second == 0) _applyAutoNight();
       notifyListeners();
     });
     _slow = Timer.periodic(const Duration(seconds: 5), (_) => _pollSlow());
@@ -140,6 +162,11 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _startGpsInner() async {
     await _posSub?.cancel();
+    if (positionOverride != null) {
+      gps = GpsStatus.ok;
+      _posSub = positionOverride!.listen(onFix);
+      return;
+    }
     if (!await Geolocator.isLocationServiceEnabled()) {
       gps = GpsStatus.serviceOff;
       notifyListeners();
@@ -174,12 +201,43 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
         );
   }
 
-  void _onPosition(Position p) {
-    final ms = p.speed < 0 ? 0.0 : p.speed;
-    speedKmh = ms * 3.6;
-    trip.addFix(p.latitude, p.longitude, ms, p.accuracy);
+  void _onPosition(Position p) => onFix(
+    Fix(
+      point: GeoPoint(p.latitude, p.longitude),
+      time: p.timestamp,
+      speedMs: p.speed < 0 ? 0.0 : p.speed,
+      headingDeg: p.heading < 0 ? (lastFix?.headingDeg ?? 0) : p.heading,
+      accuracyM: p.accuracy,
+    ),
+  );
+
+  /// Takes one fix from the GPS or a simulated source.
+  void onFix(Fix f) {
+    // Below walking pace the GPS heading is noise; keep the last one.
+    final heading = f.speedMs < 1.5 && lastFix != null
+        ? lastFix!.headingDeg
+        : f.headingDeg;
+    final first = lastFix == null;
+    lastFix = Fix(
+      point: f.point,
+      time: f.time,
+      speedMs: f.speedMs,
+      headingDeg: heading,
+      accuracyM: f.accuracyM,
+    );
+    speedKmh = f.speedKmh;
+    trip.addFix(f.point.lat, f.point.lng, f.speedMs, f.accuracyM);
     _updateRidingView();
+    if (first) _applyAutoNight();
+    _fixes.add(lastFix!);
     notifyListeners();
+  }
+
+  void _applyAutoNight() {
+    final f = lastFix;
+    if (!autoNight || f == null) return;
+    final dark = isDark(now, f.point.lat, f.point.lng);
+    if (dark != nightMode) nightMode = dark;
   }
 
   void _updateRidingView() {
@@ -222,7 +280,17 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> toggleNight() async {
     nightMode = !nightMode;
+    // Choosing a theme by hand turns the sunset switch off.
+    autoNight = false;
     await _prefs?.setBool('night', nightMode);
+    await _prefs?.setBool('autoNight', false);
+    notifyListeners();
+  }
+
+  Future<void> setAutoNight(bool v) async {
+    autoNight = v;
+    await _prefs?.setBool('autoNight', v);
+    _applyAutoNight();
     notifyListeners();
   }
 
@@ -249,6 +317,7 @@ class DashboardState extends ChangeNotifier with WidgetsBindingObserver {
     _posSub?.cancel();
     _clock?.cancel();
     _slow?.cancel();
+    _fixes.close();
     WakelockPlus.disable();
     bridge.setBrightness(-1);
     super.dispose();
