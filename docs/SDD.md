@@ -15,6 +15,7 @@ Working name: **RideDeck** (placeholder). An Android app that turns a handlebar-
 - Safety: crash detection, SOS and a heat watchdog.
 - AI ride analysis and next-ride planning (food and fuel stops).
 - Android first, built so an iPhone version doesn't need a rewrite.
+- Later business: with each rider's separate opt-in consent, turn ride and stop patterns into aggregated, anonymised insights for restaurants, dhabas and hotels on riding routes (see Rider data and insights).
 
 **Non-goals for now**
 
@@ -106,7 +107,7 @@ The app draws its own map and talks to music players on the same phone. Over the
 | Platform code | Kotlin plugins | Foreground location service, media session, thermal status, sensors |
 | Map in the app | MapLibre Native via `maplibre_gl` | Open source, vector tiles, offline regions, our own styling; one map for navigation, group riders, replay and stops |
 | Map tiles | OpenFreeMap (OpenStreetMap data) | No key, no request limits, commercial use allowed; can self-host later |
-| Search with suggestions | Geoapify autocomplete first; Ola Maps on trial for Indian addresses; Photon self-hosted later | Free tiers that allow commercial use; all behind one interface |
+| Search with suggestions | Geoapify autocomplete first (OpenStreetMap data); Photon self-hosted later; Ola Maps only as a display-time search option | OSM data is ODbL, which lets us keep and use results; Ola's terms bar mixing its data with other datasets and building other products on it |
 | Routing | Valhalla (`motorcycle` and `motor_scooter` profiles), hosted first | Only open router with real two-wheeler profiles; MIT licence; can self-host or run on the phone later |
 | Live traffic | Google Maps app (optional hand-off) | Open data has no traffic |
 | Local storage | SQLite (drift) | Rides and track points offline |
@@ -124,7 +125,7 @@ Full comparison and sources: [map-options.md](map-options.md).
 | Part | Call | First provider | Fallback or later |
 | --- | --- | --- | --- |
 | Tiles and style | Style URL | OpenFreeMap | Self-hosted PMTiles on cloud storage |
-| Search | `suggest(text, near)`, `place(id)`, `reverse(lat, lng)` | Geoapify | Ola Maps, self-hosted Photon for India |
+| Search | `suggest(text, near)`, `place(id)`, `reverse(lat, lng)` | Geoapify | Self-hosted Photon for India; Ola Maps for display only |
 | Routing | `route(from, to, via, profile)` | Valhalla on a hosted plan (Geoapify or Stadia) | Self-hosted Valhalla with an India extract |
 
 Provider URLs and keys come from remote config, not the app build, so a provider can be switched or blocked without an app update. Once Firebase arrives (Phase 3), search and routing calls move behind a thin Cloud Function proxy that hides keys and caches popular results.
@@ -139,7 +140,42 @@ Provider URLs and keys come from remote config, not the app build, so a provider
 
 **Attribution.** The map shows "© OpenStreetMap contributors" and the tile provider credit (MapLibre adds it), plus the search and routing provider credit where their terms ask.
 
+**Data rights of each provider.** Because rider data may later feed paid insights, every provider is checked for what we may keep:
+
+| Provider | Data licence | Can we store results and use them in insights? |
+| --- | --- | --- |
+| OpenStreetMap data (via OpenFreeMap, Geoapify, Valhalla, Photon) | ODbL | Yes. Single geocoding results are "insubstantial" and can sit beside our data. If we systematically collect OSM places across a city or more into one database, that database must be shared under ODbL; reports drawn from it only need "© OpenStreetMap contributors" credit. |
+| Geoapify, Stadia | Service terms plus ODbL | Yes for OSM-derived results; their terms add attribution and plan limits only |
+| Ola Maps | Proprietary terms | No for the insights pipeline: its terms bar mixing Ola content with other datasets and using it to build products beyond the app. Display-only use is fine. |
+| Google Maps | Proprietary terms | No: storing and caching results is restricted. Hand-off only. |
+
+Our riders' own GPS tracks, stops and ratings are our data (with their consent), not the providers'. Stop locations are stored as our own coordinates; place names are matched against OSM.
+
 **Costs.** Free tiers cover testing and a few hundred riders. Past that: a hosted plan ($20 to $59 a month) or one self-hosted server for Valhalla and Photon covering India (estimated $20 to $40 a month).
+
+## Rider data and insights
+
+The long-term business is convenience for riders, paid for by insights sold to restaurant, dhaba and hotel owners on riding routes. This section sets the rules now so the data collected from M2 onward can be used later without rework. It is a design, not legal advice: a lawyer reviews it before the first sale.
+
+**Law.** India's Digital Personal Data Protection Act 2023 and its Rules (notified 14 Nov 2025) apply. Most duties (notice, consent, security, erasure, breach reporting) apply from about **13 May 2027**, 18 months after notification, and the app should meet them from day one. GPS tracks and stops are personal data: they show where someone lives, works and eats.
+
+**Consent.**
+
+- Two separate choices, never bundled. Using the app (dashboard, recording, group rides) needs only consent for those features. **Sharing for insights** is a second, optional switch, off by default, with its own plain-language notice in English and Hindi saying what is shared, with whom, and in what form. Saying no changes nothing else in the app.
+- The rider can turn insights sharing off in Settings as easily as on. Data not yet aggregated is then removed from the insights pipeline.
+- Riders under 18 can't turn on insights sharing (verifiable parental consent is not worth building for this).
+- Each consent is stored with the notice version and time, so we can prove it.
+
+**What is shared, and what never is.**
+
+- Never sold or shared: raw tracks, individual stops, names, phone numbers, device IDs, group membership, or anything about one rider.
+- Before aggregation: the first and last 500 m of each ride are cut, so homes and offices drop out; rides are stripped of rider ID and given a random ID that changes per ride.
+- Insights are counts and averages per road segment or area and time band, for example "riders who stopped within 2 km of this highway stretch on Sunday mornings, average stop 25 minutes, most common time 7 to 9 AM". A cell is reported only if at least 20 different riders contributed in that period, so no one can be singled out.
+- Restaurant and hotel owners get reports or a dashboard, never a data download.
+
+**Security and rights.** Insights data lives in a separate project from live group data, with access logged and logs kept for at least a year. A breach is reported to riders and the Data Protection Board as the Rules require (Board report within 72 hours). Riders can see and delete their data from Settings; deleting the account removes it from everything not yet aggregated. Data is kept only while it serves the stated purpose.
+
+**Phasing.** M2 stores stops and the consent record locally. The insights switch and upload arrive after the Reddit check-in, when there is a real buyer to test with.
 
 ## Backend and data model
 
@@ -169,6 +205,8 @@ Cloud Functions need Firebase's pay-as-you-go plan, which still includes a free 
 | Planned route | Phone, Firestore when shared | id, from, to, via points, profile, encoded line, maneuvers, distance, duration |
 | Stop | Phone | ride id, lat, lng, start time, duration, place name |
 | Fuel log | Phone | date, odometer, litres, cost |
+| Consent | Phone and Firestore | user, purpose (app, insights), granted or withdrawn, notice version, time |
+| Insight cell | Insights project (separate) | segment or area, time band, rider count, stop count, average stop length; only cells with 20+ riders |
 | User | Firestore | id, display name, bike, emergency contacts |
 | Room | Firestore | code, leader, created, status, alert distances, shared route (planned route id) |
 | Member | Firestore | room, user, join time, snooze or mute state |
@@ -264,12 +302,15 @@ The closed beta also meets Google Play's testing rule for new developer accounts
 | Bluetooth tether and helmet headset share the radio | Dropouts or audio glitches | Test both together in layer 5; Wi-Fi hotspot as fallback |
 | Heat and an old battery on the spare phone | Shutdowns, swelling | Heat watchdog, sun visor, battery checks |
 | Live location is sensitive | Privacy complaints | Sharing only during a ride, auto-deleted when the room closes, clear on-screen indicator |
+| Selling insights breaks rider trust or the DPDP Act | Fines, riders leave | Separate opt-in, never raw data, 20-rider minimum per cell, lawyer review before the first sale |
+| A provider's terms forbid storing its results | Insights built on data we can't use | Only OSM-based providers feed stored data; Ola and Google stay display-only |
 
 **Open questions**
 
 - [x] Final app name.
 - [ ] SOS route: SMS provider through the backend, or group push only at first? Decided: group push only at first.
-- [ ] Which search provider gives the best Indian results: Geoapify or Ola Maps? Decide from the M1b search test.
+- [ ] Is Geoapify's Indian address search good enough? Test on 50 real searches before M1b ships; Ola Maps is the display-only fallback.
+- [ ] What insights would a restaurant or hotel owner actually pay for? Ask a few on the group's usual routes after the Reddit check-in.
 - [ ] When to build voice turn-by-turn: after M1b field tests, by evaluating Ferrostar against our own guidance.
 - [ ] Default gap limits: are 1 km front and 1.5 km back right for your group?
 - [ ] Can someone join a group ride without an account, as a guest? Decided: yes, using an anonymous ID and a display name.
