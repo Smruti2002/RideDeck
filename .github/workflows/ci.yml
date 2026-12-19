@@ -19,10 +19,36 @@ jobs:
           flutter-version: "3.50.3"
           channel: stable
           cache: true
+      - name: No keys in the repo
+        # The repo is public. Google API keys and common provider key shapes
+        # must never be committed; real config lives in env/*.json (ignored)
+        # and in Secret Manager.
+        run: |
+          if git grep -nE 'AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9]{20,}|-----BEGIN (RSA |EC )?PRIVATE KEY' -- . ':!*.md'; then
+            echo "Possible key committed"; exit 1
+          fi
+          if git ls-files | grep -vx 'env/example.json' | grep -E '(^|/)(google-services\.json|GoogleService-Info\.plist|\.env)$|^env/'; then
+            echo "Config file with keys committed"; exit 1
+          fi
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          TOKEN: ${{ github.token }}
+        run: git clone --depth=1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+        working-directory: functions
+      - run: npm test
+        working-directory: functions
   android-build:
     runs-on: ubuntu-latest
     steps:
@@ -36,7 +62,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.3"

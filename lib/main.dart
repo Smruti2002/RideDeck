@@ -1,23 +1,197 @@
+import 'dart:async';
+
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:provider/provider.dart';
 
+import 'config.dart';
+import 'core/nav/route.dart';
+import 'dev/fixture_services.dart';
+import 'services/map/map_services.dart';
+import 'services/map/maplibre_offline.dart';
+import 'services/map/network.dart';
+import 'services/map/place_store.dart';
+import 'services/map/provider_config.dart';
+import 'services/map/proxy_client.dart';
+import 'services/map/trip_pack.dart';
+import 'services/map/trip_pack_manager.dart';
+import 'services/navigation_launcher.dart';
 import 'state/dashboard_state.dart';
-import 'ui/dashboard_screen.dart';
+import 'state/navigation_state.dart';
+import 'state/places_state.dart';
+import 'ui/home_screen.dart';
+import 'ui/map/map_scene.dart';
+import 'ui/map/maplibre_map_view.dart';
+import 'ui/theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+
+  final appCheck = await _startAppCheck();
+  // Remote config will feed this map later; every URL in it is checked
+  // against the allow-list.
+  final config = MapProviderConfig.fromMap({
+    'proxyUrl': AppConfig.proxyUrl,
+  }, allowDebugHosts: !const bool.fromEnvironment('dart.vm.product'));
+  unawaited(mapEngineSetup());
+
+  PlaceStore store;
+  try {
+    store = await SqlitePlaceStore.open();
+  } catch (e) {
+    debugPrint('database unavailable, using memory: $e');
+    store = MemoryPlaceStore();
+  }
+  final proxy = ProxyClient(baseUrl: config.proxyUrl, appCheckToken: appCheck);
+  // Emulator testing without the proxy: the fixture route and its GPX files.
+  const fixtures = bool.fromEnvironment('FIXTURE_ROUTING');
+
   runApp(
-    ChangeNotifierProvider(
-      create: (_) => DashboardState()..start(),
-      child: const RideDeckApp(),
+    RideDeckRoot(
+      dashboard: DashboardState(),
+      store: store,
+      search: fixtures ? FixtureSearchService() : ProxySearchService(proxy),
+      routing: fixtures ? FixtureRoutingService() : ProxyRoutingService(proxy),
+      engine: MapLibreOfflineEngine(),
+      network: ConnectivityNetwork(),
+      mapBuilder: mapLibreBuilder(config),
+      config: config,
     ),
   );
 }
 
+/// App Check proves to the proxy that calls come from this app on a real
+/// phone. Without Firebase settings (a plain `flutter run`) there is no
+/// token, and only a proxy running locally with checks off will answer.
+Future<Future<String?> Function()> _startAppCheck() async {
+  if (!AppConfig.hasFirebase) return () async => null;
+  try {
+    await Firebase.initializeApp(
+      options: const FirebaseOptions(
+        apiKey: AppConfig.firebaseApiKey,
+        appId: AppConfig.firebaseAppId,
+        messagingSenderId: AppConfig.firebaseSenderId,
+        projectId: AppConfig.firebaseProjectId,
+      ),
+    );
+    await FirebaseAppCheck.instance.activate(
+      providerAndroid: AppConfig.appCheckDebug
+          ? const AndroidDebugProvider()
+          : const AndroidPlayIntegrityProvider(),
+    );
+    return () async {
+      try {
+        return await FirebaseAppCheck.instance.getToken();
+      } catch (e) {
+        debugPrint('App Check token failed: $e');
+        return null;
+      }
+    };
+  } catch (e) {
+    debugPrint('Firebase setup failed: $e');
+    return () async => null;
+  }
+}
+
+/// Map engine settings OpenFreeMap asks for. Also used by the emulator gate.
+Future<void> mapEngineSetup() async {
+  try {
+    // OpenFreeMap asks for a unique User-Agent and at most 4 parallel
+    // requests for offline downloads.
+    await ml.setHttpHeaders({
+      'User-Agent': 'RideDeck/1.0 (+https://github.com/Smruti2002/RideDeck)',
+    });
+    await ml.setOfflineMaxConcurrentRequests(maxRequestsPerHost: 4);
+  } catch (e) {
+    debugPrint('map engine setup failed: $e');
+  }
+}
+
+/// Wires the app's state and services. Tests build it with fakes.
+class RideDeckRoot extends StatelessWidget {
+  const RideDeckRoot({
+    super.key,
+    required this.dashboard,
+    required this.store,
+    required this.search,
+    required this.routing,
+    required this.engine,
+    required this.network,
+    required this.mapBuilder,
+    this.config = MapProviderConfig.defaults,
+    this.home = const HomeScreen(),
+    this.startDashboard = true,
+  });
+
+  /// Start GPS, battery and sensors (off in widget tests).
+  final bool startDashboard;
+
+  final DashboardState dashboard;
+  final PlaceStore store;
+  final SearchService search;
+  final RoutingService routing;
+  final OfflineMapEngine engine;
+  final NetworkInfo network;
+  final MapViewBuilder mapBuilder;
+  final MapProviderConfig config;
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        Provider<SearchService>.value(value: search),
+        Provider<RoutingService>.value(value: routing),
+        Provider<MapViewBuilder>.value(value: mapBuilder),
+        ChangeNotifierProvider<DashboardState>(
+          create: (_) {
+            if (startDashboard) dashboard.start();
+            return dashboard;
+          },
+        ),
+        ChangeNotifierProvider<PlacesState>(
+          create: (_) => PlacesState(store)..load(),
+        ),
+        ChangeNotifierProvider<TripPackManager>(
+          create: (_) => TripPackManager(
+            store: store,
+            engine: engine,
+            network: network,
+            config: config,
+            freeBytes: dashboard.bridge.freeBytes,
+          )..load(),
+        ),
+        ChangeNotifierProvider<NavigationController>(
+          // Created at once so it hears every GPS fix from the start.
+          lazy: false,
+          create: (ctx) =>
+              NavigationController(
+                  search: search,
+                  routing: routing,
+                  store: store,
+                  packs: ctx.read<TripPackManager>(),
+                  fixes: dashboard.fixes,
+                  profile: () => dashboard.travelMode == TravelMode.car
+                      ? RouteProfile.auto
+                      : RouteProfile.motorcycle,
+                  speak: dashboard.bridge.speak,
+                )
+                ..lastFix = dashboard.lastFix
+                ..load(),
+        ),
+      ],
+      child: RideDeckApp(home: home),
+    );
+  }
+}
+
 class RideDeckApp extends StatelessWidget {
-  const RideDeckApp({super.key});
+  const RideDeckApp({super.key, this.home = const HomeScreen()});
+  final Widget home;
 
   @override
   Widget build(BuildContext context) {
@@ -26,20 +200,9 @@ class RideDeckApp extends StatelessWidget {
       title: 'RideDeck',
       debugShowCheckedModeBanner: false,
       themeMode: night ? ThemeMode.dark : ThemeMode.light,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.orange),
-        scaffoldBackgroundColor: const Color(0xFFF4F1EA),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.orange,
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: Colors.black,
-        useMaterial3: true,
-      ),
-      home: const DashboardScreen(),
+      theme: rideTheme(false),
+      darkTheme: rideTheme(true),
+      home: home,
     );
   }
 }
